@@ -8,6 +8,38 @@
  */
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { utf8ToBytes } from "@noble/hashes/utils.js";
+import { Buffer } from "buffer";
+import { PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
+
+/** The deployed program (declare_id! in programs/private_tickets/src/lib.rs). */
+export const PROGRAM_ID = new PublicKey("8NTpuydV31kcWpyJLej6GbGbSbvfekEyUtjb7ievEtw5");
+
+/** Marker kinds (the `kind` seed of a nullifier marker). */
+export const KIND_RSVP = 1;
+export const KIND_CHECKIN = 2;
+
+/** Event PDA: ["event", event_id (16 bytes)]. Its address goes into the proof scope. */
+export function eventPda(eventId: Uint8Array, programId: PublicKey = PROGRAM_ID): PublicKey {
+  if (eventId.length !== 16) throw new Error("eventId must be 16 bytes");
+  return PublicKey.findProgramAddressSync([utf8ToBytes("event"), eventId], programId)[0];
+}
+
+/** Nullifier marker PDA: ["nullifier", event, kind, nullifier (32 bytes)]. */
+export function markerPda(
+  event: PublicKey,
+  kind: number,
+  nullifier: Uint8Array,
+  programId: PublicKey = PROGRAM_ID,
+): PublicKey {
+  if (nullifier.length !== 32) throw new Error("nullifier must be 32 bytes");
+  return PublicKey.findProgramAddressSync(
+    [utf8ToBytes("nullifier"), event.toBytes(), Uint8Array.of(kind), nullifier],
+    programId,
+  )[0];
+}
+
+/** Size of the Group account: 8 discriminator + 32 + 32 + 4 + 4 + 16 × 48 + 1024 × 32. */
+export const GROUP_ACCOUNT_SIZE = 8 + 32 + 32 + 4 + 4 + 16 * 48 + 1024 * 32;
 
 /** BN254 scalar field modulus (r). Every public input must be below it. */
 export const BN254_R =
@@ -140,4 +172,150 @@ export function publicInputs(
   return [root, nullifier, semaphoreHash(messageRaw), semaphoreHash(scopeRawValue)].map(
     bigIntToBytes32,
   );
+}
+
+// ---------- on-chain accounts and instructions (layouts from target/idl/private_tickets.json) ----------
+
+export const ROOT_EXPIRY_SECS = 15 * 60;
+
+/** Anchor discriminators (first 8 bytes of instruction data / account data). */
+export const DISC = {
+  ix: {
+    createGroup: [79, 60, 158, 134, 61, 199, 56, 248],
+    addMembers: [189, 219, 131, 189, 36, 100, 85, 59],
+    removeMember: [171, 57, 231, 150, 167, 128, 18, 55],
+    createEvent: [49, 219, 29, 203, 22, 98, 100, 87],
+    setDoorKey: [254, 101, 122, 194, 223, 117, 60, 111],
+    rsvp: [134, 164, 221, 33, 183, 12, 73, 32],
+  },
+  account: {
+    Event: [125, 192, 125, 158, 9, 115, 152, 233],
+    Group: [209, 249, 208, 63, 182, 89, 186, 254],
+    Marker: [190, 81, 208, 182, 158, 86, 51, 154],
+  },
+} as const;
+
+/** Domain for issuer-signed invites: "ptix:invite:v1" ‖ group (32) ‖ nonce (16). */
+export const INVITE_DOMAIN = "ptix:invite:v1";
+export function inviteMessage(group: Uint8Array, nonce: Uint8Array): Uint8Array {
+  need(group, 32, "group");
+  need(nonce, 16, "nonce");
+  return concatBytes(utf8ToBytes(INVITE_DOMAIN), group, nonce);
+}
+
+function hasDisc(data: Uint8Array, disc: readonly number[]) {
+  return data.length >= 8 && disc.every((b, i) => data[i] === b);
+}
+
+export interface RootEntry {
+  root: Uint8Array;
+  postedAt: number;
+  supersededAt: number;
+}
+export interface GroupAccount {
+  issuer: PublicKey;
+  currentRoot: Uint8Array;
+  memberCount: number;
+  roots: RootEntry[];
+  /** Leaves in order; removed members are 32 zero bytes. Length = memberCount. */
+  commitments: Uint8Array[];
+}
+
+/** Decode the zero-copy Group account (repr(C), little-endian). */
+export function parseGroup(data: Uint8Array): GroupAccount {
+  if (!hasDisc(data, DISC.account.Group) || data.length !== GROUP_ACCOUNT_SIZE) throw new Error("not a Group account");
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const memberCount = dv.getUint32(72, true);
+  const roots: RootEntry[] = [];
+  for (let i = 0; i < 16; i++) {
+    const o = 80 + i * 48;
+    roots.push({
+      root: data.slice(o, o + 32),
+      postedAt: Number(dv.getBigInt64(o + 32, true)),
+      supersededAt: Number(dv.getBigInt64(o + 40, true)),
+    });
+  }
+  const commitments: Uint8Array[] = [];
+  for (let i = 0; i < memberCount; i++) commitments.push(data.slice(848 + i * 32, 880 + i * 32));
+  return { issuer: new PublicKey(data.slice(8, 40)), currentRoot: data.slice(40, 72), memberCount, roots, commitments };
+}
+
+const eqBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+/** Same rule as Group::check_root on-chain: current root, or an old one until 15 min after it was replaced. */
+export function isRootAccepted(g: GroupAccount, root: Uint8Array, nowSec: number): boolean {
+  if (root.every((b) => b === 0)) return false;
+  if (eqBytes(g.currentRoot, root)) return true;
+  const e = g.roots.find((r) => r.supersededAt !== 0 && eqBytes(r.root, root));
+  return !!e && nowSec <= e.supersededAt + ROOT_EXPIRY_SECS;
+}
+
+export interface EventAccount {
+  host: PublicKey;
+  group: PublicKey;
+  eventId: Uint8Array;
+  title: string;
+  lumaId: string;
+  capacity: number;
+  rsvpCount: number;
+  checkinCount: number;
+  rsvpOpen: number;
+  rsvpClose: number;
+  doorKey: PublicKey;
+  windowSecs: number;
+}
+
+/** Decode the (borsh) Event account. */
+export function parseEvent(data: Uint8Array): EventAccount {
+  if (!hasDisc(data, DISC.account.Event)) throw new Error("not an Event account");
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let o = 8;
+  const pk = () => new PublicKey(data.slice(o, (o += 32)));
+  const str = () => {
+    const n = dv.getUint32(o, true);
+    o += 4;
+    return new TextDecoder().decode(data.slice(o, (o += n)));
+  };
+  const u32 = () => ((o += 4), dv.getUint32(o - 4, true));
+  const i64 = () => ((o += 8), Number(dv.getBigInt64(o - 8, true)));
+  const host = pk();
+  const group = pk();
+  const eventId = data.slice(o, (o += 16));
+  const title = str();
+  const lumaId = str();
+  const capacity = u32();
+  const rsvpCount = u32();
+  const checkinCount = u32();
+  const rsvpOpen = i64();
+  const rsvpClose = i64();
+  const doorKey = pk();
+  const windowSecs = u32();
+  return { host, group, eventId, title, lumaId, capacity, rsvpCount, checkinCount, rsvpOpen, rsvpClose, doorKey, windowSecs };
+}
+
+/** The `rsvp` instruction: data = disc ‖ proof (256) ‖ root (32) ‖ nullifier (32). */
+export function rsvpInstruction(a: {
+  payer: PublicKey;
+  group: PublicKey;
+  event: PublicKey;
+  proof: Uint8Array;
+  root: Uint8Array;
+  nullifier: Uint8Array;
+  programId?: PublicKey;
+}): TransactionInstruction {
+  need(a.proof, 256, "proof");
+  need(a.root, 32, "root");
+  need(a.nullifier, 32, "nullifier");
+  const programId = a.programId ?? PROGRAM_ID;
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: a.payer, isSigner: true, isWritable: true },
+      { pubkey: a.group, isSigner: false, isWritable: false },
+      { pubkey: a.event, isSigner: false, isWritable: true },
+      { pubkey: markerPda(a.event, KIND_RSVP, a.nullifier, programId), isSigner: false, isWritable: true },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from(concatBytes(Uint8Array.from(DISC.ix.rsvp), a.proof, a.root, a.nullifier)),
+  });
 }

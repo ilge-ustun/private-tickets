@@ -8,8 +8,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { Identity } from "@semaphore-protocol/identity";
 import { Group } from "@semaphore-protocol/group";
 import { generateProof } from "@semaphore-protocol/proof";
-// snarkjs ships no types; it is a dependency of @semaphore-protocol/proof.
-// @ts-expect-error no type declarations
+// snarkjs is a dependency of @semaphore-protocol/proof.
 import * as snarkjs from "snarkjs";
 import {
   bigIntToBytes32,

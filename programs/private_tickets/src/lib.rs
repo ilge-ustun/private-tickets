@@ -1,3 +1,7 @@
+//! Private Tickets: members of a community group get one anonymous ticket per event,
+//! proven with Semaphore V4 zero-knowledge proofs and verified on-chain.
+//! Design: https://claude.ai/artifact/1J8Nqbp3RHUD7fDchhRbDB
+
 pub mod constants;
 pub mod error;
 pub mod instructions;
@@ -16,23 +20,49 @@ declare_id!("8NTpuydV31kcWpyJLej6GbGbSbvfekEyUtjb7ievEtw5");
 pub mod private_tickets {
     use super::*;
 
-    pub fn initialize(ctx: Context<Initialize>) -> Result<()> {
-        crate::instructions::initialize::handle_initialize(ctx)
+    /// Initialize a group account the client created at full size in the same transaction.
+    pub fn create_group(ctx: Context<CreateGroup>) -> Result<()> {
+        instructions::group::handle_create_group(ctx)
     }
 
-    pub fn increment(ctx: Context<Increment>) -> Result<()> {
-        crate::instructions::increment::handle_increment(ctx)
-    }
-
-    /// M0 compile gate only (removed in M2): proves groth16-solana links into the SBF program.
-    pub fn verify_stub(
-        _ctx: Context<VerifyStub>,
-        proof: [u8; 256],
-        public_inputs: [[u8; 32]; 4],
+    /// Issuer: add member commitments and post the new group root.
+    pub fn add_members(
+        ctx: Context<UpdateMembers>,
+        commitments: Vec<[u8; 32]>,
+        new_root: [u8; 32],
     ) -> Result<()> {
-        crate::zk::verify_semaphore_proof(&proof, &public_inputs)
+        instructions::group::handle_add_members(ctx, commitments, new_root)
+    }
+
+    /// Issuer: remove a member (leaf set to zero) and post the new group root.
+    pub fn remove_member(ctx: Context<UpdateMembers>, index: u32, new_root: [u8; 32]) -> Result<()> {
+        instructions::group::handle_remove_member(ctx, index, new_root)
+    }
+
+    /// Host: create an event for a group.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_event(
+        ctx: Context<CreateEvent>,
+        event_id: [u8; 16],
+        title: String,
+        luma_id: String,
+        capacity: u32,
+        rsvp_open: i64,
+        rsvp_close: i64,
+        window_secs: u32,
+    ) -> Result<()> {
+        instructions::event::handle_create_event(
+            ctx, event_id, title, luma_id, capacity, rsvp_open, rsvp_close, window_secs,
+        )
+    }
+
+    /// Host: name or replace the door device's key.
+    pub fn set_door_key(ctx: Context<SetDoorKey>, door_key: Pubkey) -> Result<()> {
+        instructions::event::handle_set_door_key(ctx, door_key)
+    }
+
+    /// Anyone (normally the relayer) submits a member's proof: one RSVP per member per event.
+    pub fn rsvp(ctx: Context<Rsvp>, proof: [u8; 256], root: [u8; 32], nullifier: [u8; 32]) -> Result<()> {
+        instructions::rsvp::handle_rsvp(ctx, proof, root, nullifier)
     }
 }
-
-#[derive(Accounts)]
-pub struct VerifyStub {}

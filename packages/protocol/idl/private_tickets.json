@@ -1,0 +1,684 @@
+{
+  "address": "8NTpuydV31kcWpyJLej6GbGbSbvfekEyUtjb7ievEtw5",
+  "metadata": {
+    "name": "private_tickets",
+    "version": "0.1.0",
+    "spec": "0.1.0",
+    "description": "Created with Anchor"
+  },
+  "instructions": [
+    {
+      "name": "add_members",
+      "docs": [
+        "Issuer: add member commitments and post the new group root."
+      ],
+      "discriminator": [
+        189,
+        219,
+        131,
+        189,
+        36,
+        100,
+        85,
+        59
+      ],
+      "accounts": [
+        {
+          "name": "issuer",
+          "signer": true,
+          "relations": [
+            "group"
+          ]
+        },
+        {
+          "name": "group",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "commitments",
+          "type": {
+            "vec": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        },
+        {
+          "name": "new_root",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_event",
+      "docs": [
+        "Host: create an event for a group."
+      ],
+      "discriminator": [
+        49,
+        219,
+        29,
+        203,
+        22,
+        98,
+        100,
+        87
+      ],
+      "accounts": [
+        {
+          "name": "host",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "group"
+        },
+        {
+          "name": "event",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  118,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "event_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "event_id",
+          "type": {
+            "array": [
+              "u8",
+              16
+            ]
+          }
+        },
+        {
+          "name": "title",
+          "type": "string"
+        },
+        {
+          "name": "luma_id",
+          "type": "string"
+        },
+        {
+          "name": "capacity",
+          "type": "u32"
+        },
+        {
+          "name": "rsvp_open",
+          "type": "i64"
+        },
+        {
+          "name": "rsvp_close",
+          "type": "i64"
+        },
+        {
+          "name": "window_secs",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "create_group",
+      "docs": [
+        "Initialize a group account the client created at full size in the same transaction."
+      ],
+      "discriminator": [
+        79,
+        60,
+        158,
+        134,
+        61,
+        199,
+        56,
+        248
+      ],
+      "accounts": [
+        {
+          "name": "issuer",
+          "signer": true
+        },
+        {
+          "name": "group",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "remove_member",
+      "docs": [
+        "Issuer: remove a member (leaf set to zero) and post the new group root."
+      ],
+      "discriminator": [
+        171,
+        57,
+        231,
+        150,
+        167,
+        128,
+        18,
+        55
+      ],
+      "accounts": [
+        {
+          "name": "issuer",
+          "signer": true,
+          "relations": [
+            "group"
+          ]
+        },
+        {
+          "name": "group",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "index",
+          "type": "u32"
+        },
+        {
+          "name": "new_root",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "rsvp",
+      "docs": [
+        "Anyone (normally the relayer) submits a member's proof: one RSVP per member per event."
+      ],
+      "discriminator": [
+        134,
+        164,
+        221,
+        33,
+        183,
+        12,
+        73,
+        32
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "group",
+          "relations": [
+            "event"
+          ]
+        },
+        {
+          "name": "event",
+          "writable": true
+        },
+        {
+          "name": "marker",
+          "docs": [
+            "One per member per event: `init` fails if this nullifier already RSVP'd."
+          ],
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "proof",
+          "type": {
+            "array": [
+              "u8",
+              256
+            ]
+          }
+        },
+        {
+          "name": "root",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "nullifier",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_door_key",
+      "docs": [
+        "Host: name or replace the door device's key."
+      ],
+      "discriminator": [
+        254,
+        101,
+        122,
+        194,
+        223,
+        117,
+        60,
+        111
+      ],
+      "accounts": [
+        {
+          "name": "host",
+          "signer": true,
+          "relations": [
+            "event"
+          ]
+        },
+        {
+          "name": "event",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "door_key",
+          "type": "pubkey"
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "name": "Event",
+      "discriminator": [
+        125,
+        192,
+        125,
+        158,
+        9,
+        115,
+        152,
+        233
+      ]
+    },
+    {
+      "name": "Group",
+      "discriminator": [
+        209,
+        249,
+        208,
+        63,
+        182,
+        89,
+        186,
+        254
+      ]
+    },
+    {
+      "name": "Marker",
+      "discriminator": [
+        190,
+        81,
+        208,
+        182,
+        158,
+        86,
+        51,
+        154
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "Unauthorized",
+      "msg": "Only the authorized key can do this"
+    },
+    {
+      "code": 6001,
+      "name": "InvalidProof",
+      "msg": "The zero-knowledge proof is invalid"
+    },
+    {
+      "code": 6002,
+      "name": "UnknownRoot",
+      "msg": "The proof's group root is not the current root or a recent one"
+    },
+    {
+      "code": 6003,
+      "name": "RootExpired",
+      "msg": "The proof's group root was replaced too long ago"
+    },
+    {
+      "code": 6004,
+      "name": "InvalidFieldElement",
+      "msg": "Commitment or root is not a non-zero field element"
+    },
+    {
+      "code": 6005,
+      "name": "NoCommitments",
+      "msg": "No commitments given"
+    },
+    {
+      "code": 6006,
+      "name": "GroupFull",
+      "msg": "The group is full"
+    },
+    {
+      "code": 6007,
+      "name": "NoSuchMember",
+      "msg": "No member at this index"
+    },
+    {
+      "code": 6008,
+      "name": "RegistrationClosed",
+      "msg": "Registration for this event is not open"
+    },
+    {
+      "code": 6009,
+      "name": "EventFull",
+      "msg": "The event is full"
+    },
+    {
+      "code": 6010,
+      "name": "InvalidEventSettings",
+      "msg": "Invalid event settings"
+    },
+    {
+      "code": 6011,
+      "name": "TextTooLong",
+      "msg": "Title or Luma ID too long"
+    }
+  ],
+  "types": [
+    {
+      "name": "Event",
+      "docs": [
+        "An event. PDA: [\"event\", event_id]. Its address is part of the proof scope."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "host",
+            "type": "pubkey"
+          },
+          {
+            "name": "group",
+            "type": "pubkey"
+          },
+          {
+            "name": "event_id",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "title",
+            "type": "string"
+          },
+          {
+            "name": "luma_id",
+            "docs": [
+              "Optional Luma event ID (`evt-…`), shown as a link. Empty if none."
+            ],
+            "type": "string"
+          },
+          {
+            "name": "capacity",
+            "type": "u32"
+          },
+          {
+            "name": "rsvp_count",
+            "type": "u32"
+          },
+          {
+            "name": "checkin_count",
+            "type": "u32"
+          },
+          {
+            "name": "rsvp_open",
+            "type": "i64"
+          },
+          {
+            "name": "rsvp_close",
+            "type": "i64"
+          },
+          {
+            "name": "door_key",
+            "docs": [
+              "Ed25519 key of the door device (default = not set yet)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "window_secs",
+            "docs": [
+              "How long a door QR stays valid, in seconds (check-in, M4)."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Group",
+      "docs": [
+        "A community group: every member commitment (Semaphore leaves) plus recent roots.",
+        "A keypair account (not a PDA): at ~33.6 KB the client must create it at full size,",
+        "and only an account's own key can sign that creation. Initialized via `#[account(zero)]`."
+      ],
+      "serialization": "bytemuck",
+      "repr": {
+        "kind": "c"
+      },
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "issuer",
+            "type": "pubkey"
+          },
+          {
+            "name": "current_root",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "member_count",
+            "docs": [
+              "Leaves appended so far (removed members stay as zero leaves)."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "roots_head",
+            "docs": [
+              "Next slot to overwrite in `roots`."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "roots",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "RootEntry"
+                  }
+                },
+                16
+              ]
+            }
+          },
+          {
+            "name": "commitments",
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                1024
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Marker",
+      "docs": [
+        "Proof that a nullifier was used for an action at an event.",
+        "PDA: [\"nullifier\", event, kind, nullifier]. Existing means \"used\"; the stored fields let",
+        "anyone (a sponsor) recount markers with getProgramAccounts."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "event",
+            "type": "pubkey"
+          },
+          {
+            "name": "kind",
+            "type": "u8"
+          },
+          {
+            "name": "nullifier",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "created_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RootEntry",
+      "docs": [
+        "One root in the Group's recent-root ring."
+      ],
+      "serialization": "bytemuck",
+      "repr": {
+        "kind": "c"
+      },
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "root",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "posted_at",
+            "type": "i64"
+          },
+          {
+            "name": "superseded_at",
+            "docs": [
+              "0 while this root is the current one; set when a newer root replaces it."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    }
+  ],
+  "constants": [
+    {
+      "name": "EVENT_SEED",
+      "type": "bytes",
+      "value": "[101, 118, 101, 110, 116]"
+    },
+    {
+      "name": "KIND_CHECKIN",
+      "type": "u8",
+      "value": "2"
+    },
+    {
+      "name": "KIND_RSVP",
+      "docs": [
+        "Marker kinds (the `kind` seed of a nullifier marker)."
+      ],
+      "type": "u8",
+      "value": "1"
+    },
+    {
+      "name": "NULLIFIER_SEED",
+      "type": "bytes",
+      "value": "[110, 117, 108, 108, 105, 102, 105, 101, 114]"
+    },
+    {
+      "name": "ROOT_EXPIRY_SECS",
+      "docs": [
+        "An old root stays valid this long after it was replaced (decision #2). The current root",
+        "never expires. This is also how long a removed member can still prove."
+      ],
+      "type": "i64",
+      "value": "900"
+    }
+  ]
+}
