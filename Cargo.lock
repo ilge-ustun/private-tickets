@@ -1971,6 +1971,8 @@ dependencies = [
  "anchor-lang",
  "groth16-solana",
  "litesvm",
+ "serde_json",
+ "solana-keccak-hasher",
  "solana-keypair",
  "solana-message",
  "solana-signer",

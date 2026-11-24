@@ -23,12 +23,18 @@ custom-panic = []
 [dependencies]
 anchor-lang = "=1.2.2"
 groth16-solana = "=0.3.1"
+# keccak: the sol_keccak256 syscall on-chain; the sha3 crate on the host (tests, IDL build).
+solana-keccak-hasher = "=3.1.0"
+
+[target.'cfg(not(target_os = "solana"))'.dependencies]
+solana-keccak-hasher = { version = "=3.1.0", features = ["sha3"] }
 
 [build-dependencies]
 # circom-vk turns vk/semaphore-10.json into a Rust constant at build time (host only, never on-chain).
 groth16-solana = { version = "=0.3.1", features = ["circom-vk"] }
 
 [dev-dependencies]
+serde_json = "1"
 # Cargo.lock pins LiteSVM's Rust-1.89-compatible dependency graph.
 litesvm = "0.15.0"
 solana-message = "4"
