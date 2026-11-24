@@ -1,0 +1,11 @@
+{
+  "name": "private-tickets",
+  "private": true,
+  "description": "Private event tickets on Solana: Semaphore membership proofs verified on-chain (Dev3pack hackathon 2026).",
+  "license": "MIT",
+  "engines": { "node": ">=24 <25" },
+  "workspaces": [],
+  "devDependencies": {
+    "supabase": "3.3.0"
+  }
+}
