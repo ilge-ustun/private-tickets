@@ -1,0 +1,9 @@
+{
+  "imports": {
+    "@noble/hashes/": "npm:/@noble/hashes@2.4.0/",
+    "@noble/curves/": "npm:/@noble/curves@2.4.0/",
+    "@solana/web3.js": "npm:@solana/web3.js@1.98.4",
+    "@supabase/supabase-js": "npm:@supabase/supabase-js@2.119.2",
+    "buffer": "node:buffer"
+  }
+}
