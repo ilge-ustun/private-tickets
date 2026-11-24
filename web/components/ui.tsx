@@ -1,0 +1,100 @@
+"use client";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { LAMPORTS_PER_SOL, type Keypair } from "@solana/web3.js";
+import { connection } from "@/lib/chain";
+import { explorerAddress } from "@/lib/config";
+
+export type StatusT = { kind: "busy" | "ok" | "error" | "info"; text: string; href?: string; hrefLabel?: string } | null;
+
+export const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+export const short = (s: string, n = 4) => (s.length > 2 * n + 1 ? `${s.slice(0, n)}…${s.slice(-n)}` : s);
+
+export function Status({ s }: { s: StatusT }) {
+  if (!s) return null;
+  return (
+    <p className={`status ${s.kind}`} role={s.kind === "error" ? "alert" : "status"}>
+      {s.kind === "busy" && <span className="spinner" aria-hidden />}
+      <span>
+        {s.text}
+        {s.href && (
+          <>
+            {" "}
+            <a href={s.href} target="_blank" rel="noreferrer">
+              {s.hrefLabel ?? "View on Explorer"}
+            </a>
+          </>
+        )}
+      </span>
+    </p>
+  );
+}
+
+export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      type="button"
+      className="secondary small"
+      onClick={async () => {
+        await navigator.clipboard.writeText(text);
+        setDone(true);
+        setTimeout(() => setDone(false), 1500);
+      }}
+    >
+      {done ? "Copied" : label}
+    </button>
+  );
+}
+
+export function Card({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2>{title}</h2>
+        {aside}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** A devnet keypair kept in this browser, with its balance and how to fund it. */
+export function KeyCard({ title, keypair, purpose, minSol }: { title: string; keypair: Keypair | null; purpose: string; minSol: number }) {
+  const [lamports, setLamports] = useState<number | null>(null);
+  const refresh = useCallback(async () => {
+    if (keypair) setLamports(await connection().getBalance(keypair.publicKey));
+  }, [keypair]);
+  useEffect(() => {
+    refresh().catch(() => setLamports(null));
+  }, [refresh]);
+
+  if (!keypair) return <Card title={title}>Loading…</Card>;
+  const addr = keypair.publicKey.toBase58();
+  const sol = lamports === null ? null : lamports / LAMPORTS_PER_SOL;
+  return (
+    <Card
+      title={title}
+      aside={
+        <button type="button" className="secondary small" onClick={refresh}>
+          Refresh
+        </button>
+      }
+    >
+      <p className="muted">A devnet key kept in this browser. {purpose}</p>
+      <div className="row">
+        <a className="mono" href={explorerAddress(addr)} target="_blank" rel="noreferrer">
+          {addr}
+        </a>
+        <CopyButton text={addr} />
+      </div>
+      <p>
+        Balance: <strong>{sol === null ? "…" : `${sol.toFixed(4)} SOL`}</strong>
+      </p>
+      {sol !== null && sol < minSol && (
+        <p className="hint">
+          Needs about {minSol} SOL. From the repo: <code>npx tsx scripts/fund.ts {addr} {minSol}</code>
+        </p>
+      )}
+    </Card>
+  );
+}

@@ -1,0 +1,63 @@
+// Everything this app remembers lives in the browser's localStorage. Nothing here is sent anywhere.
+//   ptix:identity          the member's Semaphore private key (base64) — the secret behind every proof
+//   ptix:key:issuer|host   devnet keypairs for the issuer and host pages
+//   ptix:groups:*          group addresses this browser created or asked to join (for convenience)
+//   ptix:rsvp:<event>      the transaction of this browser's RSVP, to show "you're going"
+//   ptix:removed:<group>   commitments the issuer removed, so they don't reappear as pending
+import { Keypair } from "@solana/web3.js";
+import { Identity } from "@semaphore-protocol/identity";
+
+function read(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function write(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // Private windows can refuse storage; the page still works for this visit.
+  }
+}
+
+export type Role = "issuer" | "host";
+
+export function loadOrCreateKeypair(role: Role): Keypair {
+  const key = `ptix:key:${role}`;
+  const saved = read(key);
+  if (saved) return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(saved)));
+  const kp = Keypair.generate();
+  write(key, JSON.stringify(Array.from(kp.secretKey)));
+  return kp;
+}
+
+export function loadIdentity(): Identity | null {
+  const saved = read("ptix:identity");
+  if (!saved) return null;
+  try {
+    return Identity.import(saved);
+  } catch {
+    return null;
+  }
+}
+export const saveIdentity = (id: Identity) => write("ptix:identity", id.export());
+export const forgetIdentity = () => write("ptix:identity", null);
+
+export function readList(key: string): string[] {
+  try {
+    const v = JSON.parse(read(key) ?? "[]");
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+export function addToList(key: string, value: string) {
+  const list = readList(key);
+  if (!list.includes(value)) write(key, JSON.stringify([...list, value]));
+}
+
+export const readValue = read;
+export const writeValue = write;
