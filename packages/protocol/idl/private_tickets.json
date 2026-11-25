@@ -59,6 +59,94 @@
       ]
     },
     {
+      "name": "check_in",
+      "docs": [
+        "Anyone (normally the relayer) checks a member in at the door: needs their RSVP, a fresh",
+        "door code verified by the Ed25519 instruction just before this one, and a proof bound to it."
+      ],
+      "discriminator": [
+        209,
+        253,
+        4,
+        217,
+        250,
+        241,
+        207,
+        50
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "group",
+          "relations": [
+            "event"
+          ]
+        },
+        {
+          "name": "event",
+          "writable": true
+        },
+        {
+          "name": "rsvp_marker",
+          "docs": [
+            "The member's RSVP: the check-in proof uses the event's scope, so its nullifier is the",
+            "RSVP's nullifier. Fails with AccountNotInitialized if this nullifier never RSVP'd."
+          ]
+        },
+        {
+          "name": "checkin_marker",
+          "docs": [
+            "One entry per ticket: `init` fails if this nullifier already checked in."
+          ],
+          "writable": true
+        },
+        {
+          "name": "instructions",
+          "docs": [
+            "and the sysvar loaders check the address again)."
+          ],
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "proof",
+          "type": {
+            "array": [
+              "u8",
+              256
+            ]
+          }
+        },
+        {
+          "name": "root",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "nullifier",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "create_event",
       "docs": [
         "Host: create an event for a group."
@@ -426,6 +514,36 @@
       "code": 6011,
       "name": "TextTooLong",
       "msg": "Title or Luma ID too long"
+    },
+    {
+      "code": 6012,
+      "name": "DoorKeyNotSet",
+      "msg": "The host hasn't registered a door device for this event"
+    },
+    {
+      "code": 6013,
+      "name": "MissingDoorSignature",
+      "msg": "The door code's signature check must come right before check-in"
+    },
+    {
+      "code": 6014,
+      "name": "InvalidDoorSignature",
+      "msg": "The door signature check isn't in the expected form"
+    },
+    {
+      "code": 6015,
+      "name": "WrongDoorKey",
+      "msg": "The door code was signed by a key that isn't this event's door"
+    },
+    {
+      "code": 6016,
+      "name": "WrongDoorEvent",
+      "msg": "The door code is for a different event"
+    },
+    {
+      "code": 6017,
+      "name": "DoorCodeExpired",
+      "msg": "The door code is too old, or from the future"
     }
   ],
   "types": [
@@ -648,6 +766,15 @@
     }
   ],
   "constants": [
+    {
+      "name": "DOOR_CLOCK_SKEW_SECS",
+      "docs": [
+        "How far the door device's clock may differ from the chain's, in seconds. A door code is valid",
+        "from `skew` before its time until `window_secs + skew` after it."
+      ],
+      "type": "i64",
+      "value": "60"
+    },
     {
       "name": "EVENT_SEED",
       "type": "bytes",

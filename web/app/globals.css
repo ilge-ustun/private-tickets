@@ -105,3 +105,10 @@ th { color: var(--muted); font-weight: 500; }
 .qr { width: 200px; height: 200px; border-radius: 8px; background: #fff; padding: 6px; }
 ol.steps { padding-left: 20px; }
 ol.steps li { margin: 6px 0; }
+
+/* Door screen and check-in result */
+.door-qr { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; text-align: center; }
+.door-qr img { width: 100%; max-width: 520px; height: auto; display: block; margin: 0 auto; background: #fff; border-radius: 8px; }
+.door-bar { height: 4px; background: var(--accent); border-radius: 2px; margin: 12px auto 0; max-width: 520px; transition: width 1s linear; }
+.checked-in { text-align: center; padding: 8px 0; }
+.big-check { font-size: 4rem; line-height: 1; margin: 0; color: var(--ok); }

@@ -26,4 +26,17 @@ pub enum ErrorCode {
     InvalidEventSettings,
     #[msg("Title or Luma ID too long")]
     TextTooLong,
+    // Check-in (M4). New codes go at the end so existing ones keep their numbers.
+    #[msg("The host hasn't registered a door device for this event")]
+    DoorKeyNotSet,
+    #[msg("The door code's signature check must come right before check-in")]
+    MissingDoorSignature,
+    #[msg("The door signature check isn't in the expected form")]
+    InvalidDoorSignature,
+    #[msg("The door code was signed by a key that isn't this event's door")]
+    WrongDoorKey,
+    #[msg("The door code is for a different event")]
+    WrongDoorEvent,
+    #[msg("The door code is too old, or from the future")]
+    DoorCodeExpired,
 }

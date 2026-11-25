@@ -35,7 +35,11 @@ Deno.serve(async (req) => {
       invite_nonce: toHex(nonce),
     });
     if (error) {
-      if (error.code === "23505") return json(409, { error: "invite already used, or this identity already asked to join" });
+      if (error.code === "23505") {
+        // Which unique constraint fired: (group, invite_nonce) or (group, commitment).
+        const used = /invite_nonce/.test(`${error.message} ${error.details ?? ""}`);
+        return json(409, { error: used ? "this invite was already used" : "this identity already asked to join this group" });
+      }
       return json(500, { error: "could not store the request" });
     }
     return json(200, { ok: true });

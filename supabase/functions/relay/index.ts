@@ -1,16 +1,32 @@
 // POST /relay — submits an attendee's proof to Solana and pays the fee and rent, so attendees
 // need no wallet and no SOL. The relayer builds the transaction itself from the fields below and
 // can't change the proof's meaning: the program checks the proof. Decision #8, in order:
-//   1. cheap checks (event open, capacity, root accepted, nullifier unused)
-//   2. one request in flight per (event, action, nullifier) — a DB lock row
-//   3. simulate the transaction (runs the real on-chain verifier)
-//   4. spending caps (per event, per day), then send
-// Body: { action: "rsvp", event: base58, proof: hex256, root: hex32, nullifier: hex32 }
+//   1. cheap checks (event state, root accepted, markers, and for check-in the door code)
+//   2. spending caps (per event, per day)
+//   3. one request in flight per (event, action, nullifier) — a DB lock row
+//   4. simulate the transaction (runs the real on-chain verifier), then send
+// Body: { action: "rsvp",    event: base58, proof: hex256, root: hex32, nullifier: hex32 }
+//       { action: "checkin", event, proof, root, nullifier, door: the QR's door code (base64url) }
 // Nothing here logs IP addresses or nullifiers.
-import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
+import { ed25519 } from "@noble/curves/ed25519.js";
+import {
+  ComputeBudgetProgram,
+  Connection,
+  Keypair,
+  PublicKey,
+  Transaction,
+  type TransactionInstruction,
+} from "@solana/web3.js";
 import { createClient } from "@supabase/supabase-js";
 import {
+  checkInInstruction,
+  decodeDoorCode,
+  doorMessage,
+  doorSignatureInstruction,
+  type DoorCode,
+  isDoorCodeFresh,
   isRootAccepted,
+  KIND_CHECKIN,
   KIND_RSVP,
   markerPda,
   parseEvent,
@@ -24,19 +40,33 @@ import { cors, env, hexBytes, json, serviceKey } from "../_shared/http.ts";
 const MARKER_SPACE = 8 + 32 + 1 + 32 + 8;
 const SIG_FEE = 5000;
 
+/** Poll the signature status (the public devnet RPC rate-limits websocket subscriptions). */
+async function confirmByPolling(conn: Connection, sig: string, lastValidBlockHeight: number): Promise<"ok" | "failed"> {
+  for (let i = 0; ; i++) {
+    await new Promise((r) => setTimeout(r, i === 0 ? 500 : 1000));
+    const s = (await conn.getSignatureStatuses([sig])).value[0];
+    if (s?.err) return "failed";
+    if (s?.confirmationStatus === "confirmed" || s?.confirmationStatus === "finalized") return "ok";
+    if (i % 5 === 4 && (await conn.getBlockHeight("confirmed")) > lastValidBlockHeight) throw new Error("transaction expired");
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json(405, { error: "POST only" });
 
-  let body: Record<string, unknown>;
+  let action: "rsvp" | "checkin";
   let event: PublicKey, proof: Uint8Array, root: Uint8Array, nullifier: Uint8Array;
+  let code: DoorCode | null = null;
   try {
-    body = await req.json();
-    if (body.action !== "rsvp") return json(400, { error: "unsupported action" });
+    const body = await req.json();
+    if (body.action !== "rsvp" && body.action !== "checkin") return json(400, { error: "unsupported action" });
+    action = body.action;
     event = new PublicKey(String(body.event));
     proof = hexBytes(body.proof, 256, "proof");
     root = hexBytes(body.root, 32, "root");
     nullifier = hexBytes(body.nullifier, 32, "nullifier");
+    if (action === "checkin") code = decodeDoorCode(String(body.door ?? ""));
   } catch (e) {
     return json(400, { error: e instanceof Error ? e.message : "bad request" });
   }
@@ -44,24 +74,44 @@ Deno.serve(async (req) => {
   const conn = new Connection(env("RPC_URL"), "confirmed");
   const relayer = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(env("RELAYER_SECRET_KEY"))));
   const db = createClient(env("SUPABASE_URL"), serviceKey(), { auth: { persistSession: false } });
-  const action = "rsvp";
   const now = Math.floor(Date.now() / 1000);
 
   // 1. Cheap checks, before any lock or simulation.
   const eventAcc = await conn.getAccountInfo(event);
   if (!eventAcc || !eventAcc.owner.equals(PROGRAM_ID)) return json(404, { error: "unknown event" });
   const ev = parseEvent(eventAcc.data);
-  if (now < ev.rsvpOpen || now > ev.rsvpClose) return json(409, { error: "registration is not open" });
-  if (ev.rsvpCount >= ev.capacity) return json(409, { error: "the event is full" });
   const groupAcc = await conn.getAccountInfo(ev.group);
   if (!groupAcc) return json(404, { error: "unknown group" });
   if (!isRootAccepted(parseGroup(groupAcc.data), root, now)) {
     return json(409, { error: "group root is not current (rebuild the proof)" });
   }
-  const marker = markerPda(event, KIND_RSVP, nullifier);
-  if (await conn.getAccountInfo(marker)) return json(409, { error: "this member already RSVP'd" });
+  const rsvpMarker = markerPda(event, KIND_RSVP, nullifier);
+  const checkinMarker = markerPda(event, KIND_CHECKIN, nullifier);
 
-  // 4a. Spending caps (checked before locking, so a capped request leaves no row behind).
+  let ixs: TransactionInstruction[];
+  let signatures = 1;
+  if (action === "rsvp") {
+    if (now < ev.rsvpOpen || now > ev.rsvpClose) return json(409, { error: "registration is not open" });
+    if (ev.rsvpCount >= ev.capacity) return json(409, { error: "the event is full" });
+    if (await conn.getAccountInfo(rsvpMarker)) return json(409, { error: "this member already RSVP'd" });
+    ixs = [rsvpInstruction({ payer: relayer.publicKey, group: ev.group, event, proof, root, nullifier })];
+  } else {
+    const c = code!;
+    if (ev.doorKey.equals(PublicKey.default)) return json(409, { error: "the host hasn't set up the door yet" });
+    if (!ed25519.verify(c.sig, doorMessage(event.toBytes(), c.unixTime), ev.doorKey.toBytes())) {
+      return json(403, { error: "this code isn't from this event's door" });
+    }
+    if (!isDoorCodeFresh(c.unixTime, now, ev.windowSecs)) return json(409, { error: "this door code has expired; scan the current one" });
+    if (!(await conn.getAccountInfo(rsvpMarker))) return json(409, { error: "no RSVP for this ticket" });
+    if (await conn.getAccountInfo(checkinMarker)) return json(409, { error: "already checked in" });
+    ixs = [
+      doorSignatureInstruction({ doorKey: ev.doorKey, event, code: c }),
+      checkInInstruction({ payer: relayer.publicKey, group: ev.group, event, proof, root, nullifier }),
+    ];
+    signatures = 2; // the Ed25519 instruction's signature is charged like a transaction signature
+  }
+
+  // 2. Spending caps (checked before locking, so a capped request leaves no row behind).
   const { count: eventCount } = await db
     .from("relay_requests")
     .select("*", { count: "exact", head: true })
@@ -77,12 +127,12 @@ Deno.serve(async (req) => {
     .eq("status", "sent")
     .gte("created_at", midnight.toISOString());
   const spent = (spentRows ?? []).reduce((s: number, r: { lamports: number }) => s + Number(r.lamports), 0);
-  const cost = SIG_FEE + (await conn.getMinimumBalanceForRentExemption(MARKER_SPACE));
+  const cost = SIG_FEE * signatures + (await conn.getMinimumBalanceForRentExemption(MARKER_SPACE));
   if (spent + cost > Number(Deno.env.get("DAILY_LAMPORT_BUDGET") ?? 1_000_000_000)) {
     return json(429, { error: "relayer daily budget reached" });
   }
 
-  // 2. Lock: one request in flight per (event, action, nullifier).
+  // 3. Lock: one request in flight per (event, action, nullifier).
   const key = { event_pk: event.toBase58(), action, nullifier: toHex(nullifier) };
   const { error: lockErr } = await db.from("relay_requests").insert({ ...key, status: "pending" });
   if (lockErr) {
@@ -92,11 +142,11 @@ Deno.serve(async (req) => {
   const release = () => db.from("relay_requests").delete().match(key);
 
   try {
-    // 3. Build and simulate: the simulation runs the real on-chain proof check.
+    // 4. Build and simulate: the simulation runs the real on-chain proof check.
     const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
     const tx = new Transaction({ feePayer: relayer.publicKey, blockhash, lastValidBlockHeight }).add(
       ComputeBudgetProgram.setComputeUnitLimit({ units: 200_000 }),
-      rsvpInstruction({ payer: relayer.publicKey, group: ev.group, event, proof, root, nullifier }),
+      ...ixs,
     );
     tx.sign(relayer);
     const sim = await conn.simulateTransaction(tx);
@@ -106,15 +156,13 @@ Deno.serve(async (req) => {
       return json(400, { error: "rejected by the program", reason });
     }
 
-    // 4b. Send.
     const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: true });
-    const conf = await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
-    if (conf.value.err) {
+    if ((await confirmByPolling(conn, sig, lastValidBlockHeight)) === "failed") {
       await release();
       return json(502, { error: "transaction failed on-chain", sig });
     }
     await db.from("relay_requests").update({ status: "sent", sig, lamports: cost, updated_at: new Date().toISOString() }).match(key);
-    return json(200, { sig, marker: marker.toBase58() });
+    return json(200, { sig, marker: (action === "rsvp" ? rsvpMarker : checkinMarker).toBase58() });
   } catch (e) {
     await release();
     // The message names what failed (e.g. an RPC error); it never contains keys or request data.

@@ -4,27 +4,13 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { PublicKey } from "@solana/web3.js";
 import type { Identity } from "@semaphore-protocol/identity";
-import {
-  bigIntToBytes32,
-  msgRsvpRaw,
-  proofToBytes,
-  scopeRaw,
-  toHex,
-  TREE_DEPTH,
-  type EventAccount,
-  type GroupAccount,
-} from "@ptix/protocol";
+import { bigIntToBytes32, msgRsvpRaw, scopeRaw, toHex, type EventAccount, type GroupAccount } from "@ptix/protocol";
 import { Card, errMsg, short, Status, type StatusT } from "@/components/ui";
-import { ARTIFACTS, explorerAddress, explorerTx } from "@/lib/config";
-import { fetchEvent, fetchGroup, leavesOf, rootMatches, semaphoreGroup } from "@/lib/chain";
+import { explorerAddress, explorerTx } from "@/lib/config";
+import { fetchEvent, fetchGroup } from "@/lib/chain";
 import { loadIdentity, readValue, writeValue } from "@/lib/local";
+import { preloadArtifacts, proveMembership } from "@/lib/prove";
 import { callFunction } from "@/lib/supabase";
-
-async function fetchBytes(path: string): Promise<Uint8Array> {
-  const r = await fetch(path);
-  if (!r.ok) throw new Error(`could not download ${path} (${r.status})`);
-  return new Uint8Array(await r.arrayBuffer());
-}
 
 export default function EventPage() {
   const params = useParams<{ id: string }>();
@@ -33,6 +19,7 @@ export default function EventPage() {
   const [group, setGroup] = useState<GroupAccount | null>(null);
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [mySig, setMySig] = useState<string | null>(null);
+  const [checkedIn, setCheckedIn] = useState<string | null>(null);
   const [provedIn, setProvedIn] = useState<string | null>(null);
   const [loadError, setLoadError] = useState("");
   const [status, setStatus] = useState<StatusT>(null);
@@ -59,6 +46,7 @@ export default function EventPage() {
   useEffect(() => {
     setIdentity(loadIdentity());
     setMySig(readValue(`ptix:rsvp:${params.id}`));
+    setCheckedIn(readValue(`ptix:checkin:${params.id}`));
     load();
   }, [load, params.id]);
 
@@ -68,33 +56,17 @@ export default function EventPage() {
   const rsvp = async () => {
     if (!identity || !eventPk || !ev) return;
     try {
-      setStatus({ kind: "busy", text: "Downloading the proving files (about 4 MB, once)…" });
-      const [{ generateProof }, wasm, zkey] = await Promise.all([
-        import("@semaphore-protocol/proof"),
-        fetchBytes(ARTIFACTS.wasm),
-        fetchBytes(ARTIFACTS.zkey),
-      ]);
-
-      // Use the group as it is on-chain right now, and check the posted root matches its leaves.
+      // Use the group as it is on-chain right now (proveMembership checks its root).
       const g = await fetchGroup(ev.group);
-      if (!rootMatches(g)) throw new Error("the group's posted root doesn't match its members — ask the issuer");
-
-      setStatus({ kind: "busy", text: "Building your proof in this browser…" });
-      await new Promise((r) => setTimeout(r, 50)); // let the message paint before the CPU-heavy part
-      const t0 = performance.now();
-      // snarkjs accepts the files' bytes as well as URLs; Semaphore's type only says string.
-      const artifacts = { wasm, zkey } as unknown as { wasm: string; zkey: string };
-      const proof = await generateProof(identity, semaphoreGroup(leavesOf(g)), msgRsvpRaw(), scopeRaw(eventPk.toBytes()), TREE_DEPTH, artifacts);
-      const secs = ((performance.now() - t0) / 1000).toFixed(2);
-
-      setStatus({ kind: "busy", text: `Proof built in ${secs} s. Sending it through the relayer…` });
-      const res = await callFunction("relay", {
-        action: "rsvp",
-        event: eventPk.toBase58(),
-        proof: toHex(proofToBytes(proof.points)),
-        root: toHex(bigIntToBytes32(BigInt(proof.merkleTreeRoot))),
-        nullifier: toHex(bigIntToBytes32(BigInt(proof.nullifier))),
-      });
+      const fields = await proveMembership(identity, g, msgRsvpRaw(), scopeRaw(eventPk.toBytes()), (stage) =>
+        setStatus({
+          kind: "busy",
+          text: stage === "download" ? "Downloading the proving files (about 4 MB, once)…" : "Building your proof in this browser…",
+        }),
+      );
+      setStatus({ kind: "busy", text: `Proof built in ${fields.secs} s. Sending it through the relayer…` });
+      const { secs, ...proof } = fields;
+      const res = await callFunction("relay", { action: "rsvp", event: eventPk.toBase58(), ...proof });
       if (res.status === 200 && res.sig) {
         writeValue(`ptix:rsvp:${eventPk.toBase58()}`, res.sig);
         setMySig(res.sig);
@@ -141,23 +113,42 @@ export default function EventPage() {
         </Card>
         <Card title="Checked in">
           <p className="big-number">{ev.checkinCount}</p>
-          <p className="muted">Check-in at the door comes next.</p>
+          <p className="muted">Scanned at the door, counted on-chain.</p>
         </Card>
       </div>
 
       <Card title="Your ticket">
         {going ? (
-          <p className="status ok">
-            <span>
-              You&apos;re going.{" "}
-              {provedIn && <>Your proof took {provedIn} s to build, and the relayer paid the fee. </>}
-              {mySig !== "already" && (
-                <a href={explorerTx(mySig)} target="_blank" rel="noreferrer">
-                  Your RSVP on Explorer
-                </a>
-              )}
-            </span>
-          </p>
+          <>
+            <p className="status ok">
+              <span>
+                You&apos;re going.{" "}
+                {provedIn && <>Your proof took {provedIn} s to build, and the relayer paid the fee. </>}
+                {mySig !== "already" && (
+                  <a href={explorerTx(mySig)} target="_blank" rel="noreferrer">
+                    Your RSVP on Explorer
+                  </a>
+                )}
+              </span>
+            </p>
+            {checkedIn ? (
+              <p className="status ok">
+                <span>
+                  You&apos;re checked in.{" "}
+                  {checkedIn !== "already" && (
+                    <a href={explorerTx(checkedIn)} target="_blank" rel="noreferrer">
+                      Your check-in on Explorer
+                    </a>
+                  )}
+                </span>
+              </p>
+            ) : (
+              <p className="hint">
+                At the door, scan the door screen&apos;s QR code with this phone and open it in this browser: your
+                identity lives here.
+              </p>
+            )}
+          </>
         ) : !identity ? (
           <p>
             You need an identity from your group first. <Link href="/join">Create one</Link>.
@@ -176,7 +167,7 @@ export default function EventPage() {
               Your browser proves you&apos;re one of the group&apos;s {group.commitments.filter((c) => c.some((b) => b)).length} members
               without saying which. Nothing that identifies you leaves this device.
             </p>
-            <button type="button" onClick={rsvp} disabled={status?.kind === "busy"}>
+            <button type="button" onClick={rsvp} onPointerEnter={preloadArtifacts} disabled={status?.kind === "busy"}>
               RSVP anonymously
             </button>
           </>

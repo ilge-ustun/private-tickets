@@ -1,22 +1,29 @@
 /**
- * Devnet smoke test for the deployed program (M2): creates a fresh group (3 test members) and an
- * event, RSVPs with a real proof, then checks that a replay and a wrong root are rejected.
+ * Devnet smoke test for the deployed program: creates a fresh group (3 test members) and an
+ * event, RSVPs with a real proof, then checks that a replay and a wrong root are rejected (M2).
+ * Then the door (M4): a door key signs a code, Alice checks in, and a second entry, a stale code,
+ * another key's code and a member without an RSVP are all rejected.
  * The deployer key pays and acts as issuer and host (test only).
  *   npx tsx scripts/devnet-smoke.ts
  */
 import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { AnchorProvider, BN, Program, Wallet } from "@anchor-lang/core";
+import { ed25519 } from "@noble/curves/ed25519.js";
 import { Connection, Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import { Identity } from "@semaphore-protocol/identity";
 import { Group } from "@semaphore-protocol/group";
 import { generateProof } from "@semaphore-protocol/proof";
 import {
   bigIntToBytes32,
+  doorMessage,
+  doorSignatureInstruction,
   eventPda,
   GROUP_ACCOUNT_SIZE,
+  KIND_CHECKIN,
   KIND_RSVP,
   markerPda,
+  msgCheckinRaw,
   msgRsvpRaw,
   proofToBytes,
   scopeRaw,
@@ -106,6 +113,52 @@ await expectFail("replay ", "already in use", () => rsvpWith(alice, rootOf(alice
 // A fresh nullifier (bob hasn't RSVP'd), so the root check is what rejects it.
 const bob = await prove(people[1]);
 await expectFail("badroot", "UnknownRoot", () => rsvpWith(bob, bigIntToBytes32(BigInt(bob.merkleTreeRoot) ^ 1n)));
+
+// 5. The door (M4). The host registers a door key; the door signs (event, chain time).
+const door = Keypair.generate();
+const otherDoor = Keypair.generate();
+await program.methods.setDoorKey(door.publicKey).accounts({ host: deployer.publicKey, event }).rpc();
+const chainNow = async () => (await connection.getBlockTime(await connection.getSlot("confirmed")))!;
+const doorCode = (signer: Keypair, unixTime: bigint) => ({
+  unixTime,
+  sig: ed25519.sign(doorMessage(event.toBytes(), unixTime), signer.secretKey.slice(0, 32)),
+});
+type Code = ReturnType<typeof doorCode>;
+const proveCheckin = (who: Identity, code: Code) =>
+  generateProof(who, group, msgCheckinRaw(code.sig), scopeRaw(event.toBytes()), TREE_DEPTH, ARTIFACTS);
+const checkInWith = (p: SemProof, code: Code, signer: Keypair = door) => {
+  const nullifier = bigIntToBytes32(BigInt(p.nullifier));
+  return program.methods
+    .checkIn(arr(proofToBytes(p.points)), arr(rootOf(p)), arr(nullifier))
+    .accountsPartial({
+      payer: deployer.publicKey,
+      group: groupKp.publicKey,
+      event,
+      rsvpMarker: markerPda(event, KIND_RSVP, nullifier, program.programId),
+      checkinMarker: markerPda(event, KIND_CHECKIN, nullifier, program.programId),
+    })
+    .preInstructions([doorSignatureInstruction({ doorKey: signer.publicKey, event, code })])
+    .rpc();
+};
+
+const code = doorCode(door, BigInt(await chainNow()));
+const checkinSig = await checkInWith(await proveCheckin(people[0], code), code);
+const ctx = await connection.getTransaction(checkinSig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+const size = ctx ? 1 + 64 * ctx.transaction.signatures.length + ctx.transaction.message.serialize().length : 0;
+console.log(`checkin ok (${ctx?.meta?.computeUnitsConsumed} CU, ${size} bytes)  ${explorer("tx", checkinSig)}`);
+
+const fresh = doorCode(door, BigInt(await chainNow()) + 1n);
+await expectFail("again  ", "already in use", async () => checkInWith(await proveCheckin(people[0], fresh), fresh));
+const stale = doorCode(door, BigInt(await chainNow()) - 200n);
+await expectFail("stale  ", "DoorCodeExpired", async () => {
+  // A fresh identity's ticket would hit "no RSVP" first, so use Bob after he RSVPs.
+  await rsvpWith(bob, rootOf(bob));
+  return checkInWith(await proveCheckin(people[1], stale), stale);
+});
+const forged = doorCode(otherDoor, BigInt(await chainNow()));
+await expectFail("forged ", "WrongDoorKey", async () => checkInWith(await proveCheckin(people[1], forged), forged, otherDoor));
+const carolCode = doorCode(door, BigInt(await chainNow()));
+await expectFail("norsvp ", "AccountNotInitialized", async () => checkInWith(await proveCheckin(people[2], carolCode), carolCode));
 
 const ev = await (program.account as any).event.fetch(event);
 console.log(`counts  rsvp=${ev.rsvpCount} checkin=${ev.checkinCount}`);

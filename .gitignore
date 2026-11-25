@@ -22,3 +22,8 @@ web/.next/
 .vercel
 web/next-env.d.ts
 web/*.tsbuildinfo
+
+# editor leftovers (a vim swap file can hold a copy of .env contents)
+*.swp
+*.swo
+*~

@@ -23,6 +23,11 @@ pub const KIND_RSVP: u8 = 1;
 #[constant]
 pub const KIND_CHECKIN: u8 = 2;
 
+/// How far the door device's clock may differ from the chain's, in seconds. A door code is valid
+/// from `skew` before its time until `window_secs + skew` after it.
+#[constant]
+pub const DOOR_CLOCK_SKEW_SECS: i64 = 60;
+
 pub const MAX_TITLE_LEN: usize = 64;
 pub const MAX_LUMA_ID_LEN: usize = 32;
 

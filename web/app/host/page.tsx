@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { createEventInstruction, eventPda, type EventAccount } from "@ptix/protocol";
+import { createEventInstruction, eventPda, setDoorKeyInstruction, type EventAccount } from "@ptix/protocol";
 import { Card, errMsg, KeyCard, short, Status, type StatusT } from "@/components/ui";
 import { explorerTx } from "@/lib/config";
 import { eventsByHost, fetchGroup, sendTx } from "@/lib/chain";
@@ -17,6 +17,8 @@ export default function HostPage() {
   const [events, setEvents] = useState<{ pubkey: PublicKey; event: EventAccount }[]>([]);
   const [knownGroups, setKnownGroups] = useState<string[]>([]);
   const [status, setStatus] = useState<StatusT>(null);
+  const [doorForm, setDoorForm] = useState({ event: "", key: "" });
+  const [doorStatus, setDoorStatus] = useState<StatusT>(null);
   const [form, setForm] = useState({ group: "", title: "", capacity: "50", opens: "", closes: "", windowSecs: "30" });
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
@@ -69,6 +71,22 @@ export default function HostPage() {
       await loadEvents();
     } catch (err) {
       setStatus({ kind: "error", text: `Could not create the event: ${errMsg(err)}` });
+    }
+  };
+
+  const registerDoor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!kp) return;
+    try {
+      const event = new PublicKey(doorForm.event || events[0]?.pubkey.toBase58());
+      const doorKey = new PublicKey(doorForm.key.trim());
+      setDoorStatus({ kind: "busy", text: "Registering the door…" });
+      const sig = await sendTx([setDoorKeyInstruction({ host: kp.publicKey, event, doorKey })], kp);
+      setDoorStatus({ kind: "ok", text: "Door registered. Reload the door screen.", href: explorerTx(sig) });
+      setDoorForm((f) => ({ ...f, key: "" }));
+      await loadEvents();
+    } catch (err) {
+      setDoorStatus({ kind: "error", text: `Could not register the door: ${errMsg(err)}` });
     }
   };
 
@@ -136,7 +154,9 @@ export default function HostPage() {
               <tr>
                 <th>Event</th>
                 <th>RSVPs</th>
+                <th>In</th>
                 <th>Closes</th>
+                <th>Door</th>
               </tr>
             </thead>
             <tbody>
@@ -150,13 +170,51 @@ export default function HostPage() {
                     <td>
                       {event.rsvpCount} / {event.capacity}
                     </td>
+                    <td>{event.checkinCount}</td>
                     <td className="muted">{new Date(event.rsvpClose * 1000).toLocaleString()}</td>
+                    <td>
+                      <Link href={`/door/${pubkey.toBase58()}`}>
+                        {event.doorKey.equals(PublicKey.default) ? "Set up" : "Open"}
+                      </Link>
+                    </td>
                   </tr>
                 ))}
             </tbody>
           </table>
         )}
       </Card>
+
+      {events.length > 0 && (
+        <Card title="Register a door device">
+          <p className="muted">
+            The simplest way: open the event&apos;s door screen in this browser and press &ldquo;Make this device the
+            door&rdquo;. If the door is another device, open its door screen there, copy the key it shows, and paste it
+            here.
+          </p>
+          <form onSubmit={registerDoor} className="grid2">
+            <label>
+              Event
+              <select value={doorForm.event} onChange={(e) => setDoorForm((f) => ({ ...f, event: e.target.value }))}>
+                {events.map(({ pubkey, event }) => (
+                  <option key={pubkey.toBase58()} value={pubkey.toBase58()}>
+                    {event.title || short(pubkey.toBase58())}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Door key
+              <input value={doorForm.key} onChange={(e) => setDoorForm((f) => ({ ...f, key: e.target.value }))} placeholder="The key the door screen shows" required />
+            </label>
+            <div style={{ gridColumn: "1 / -1" }}>
+              <button type="submit" disabled={!kp || doorStatus?.kind === "busy"}>
+                Set door key
+              </button>
+            </div>
+          </form>
+          <Status s={doorStatus} />
+        </Card>
+      )}
     </>
   );
 }

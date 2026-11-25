@@ -3,6 +3,8 @@
 //   ptix:key:issuer|host   devnet keypairs for the issuer and host pages
 //   ptix:groups:*          group addresses this browser created or asked to join (for convenience)
 //   ptix:rsvp:<event>      the transaction of this browser's RSVP, to show "you're going"
+//   ptix:checkin:<event>   the transaction of this browser's check-in
+//   ptix:door:<event>      the door device's key for that event (on the door screen only)
 //   ptix:removed:<group>   commitments the issuer removed, so they don't reappear as pending
 import { Keypair } from "@solana/web3.js";
 import { Identity } from "@semaphore-protocol/identity";
@@ -27,6 +29,22 @@ export type Role = "issuer" | "host";
 
 export function loadOrCreateKeypair(role: Role): Keypair {
   const key = `ptix:key:${role}`;
+  const saved = read(key);
+  if (saved) return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(saved)));
+  const kp = Keypair.generate();
+  write(key, JSON.stringify(Array.from(kp.secretKey)));
+  return kp;
+}
+
+/** This browser's issuer or host key, if it has one (without creating it). */
+export function readKeypair(role: Role): Keypair | null {
+  const saved = read(`ptix:key:${role}`);
+  return saved ? Keypair.fromSecretKey(Uint8Array.from(JSON.parse(saved))) : null;
+}
+
+/** The door key for one event: made on the door screen, never leaves that browser. */
+export function loadOrCreateDoorKeypair(event: string): Keypair {
+  const key = `ptix:door:${event}`;
   const saved = read(key);
   if (saved) return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(saved)));
   const kp = Keypair.generate();

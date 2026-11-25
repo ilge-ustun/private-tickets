@@ -10,7 +10,13 @@
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { utf8ToBytes } from "@noble/hashes/utils.js";
 import { Buffer } from "buffer";
-import { PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
+import {
+  Ed25519Program,
+  PublicKey,
+  SystemProgram,
+  SYSVAR_INSTRUCTIONS_PUBKEY,
+  TransactionInstruction,
+} from "@solana/web3.js";
 
 /** The deployed program (declare_id! in programs/private_tickets/src/lib.rs). */
 export const PROGRAM_ID = new PublicKey("8NTpuydV31kcWpyJLej6GbGbSbvfekEyUtjb7ievEtw5");
@@ -188,6 +194,7 @@ export const DISC = {
     createEvent: [49, 219, 29, 203, 22, 98, 100, 87],
     setDoorKey: [254, 101, 122, 194, 223, 117, 60, 111],
     rsvp: [134, 164, 221, 33, 183, 12, 73, 32],
+    checkIn: [209, 253, 4, 217, 250, 241, 207, 50],
   },
   account: {
     Event: [125, 192, 125, 158, 9, 115, 152, 233],
@@ -294,6 +301,174 @@ export function parseEvent(data: Uint8Array): EventAccount {
   return { host, group, eventId, title, lumaId, capacity, rsvpCount, checkinCount, rsvpOpen, rsvpClose, doorKey, windowSecs };
 }
 
+// ---------- borsh helpers for instruction data ----------
+
+const u32le = (n: number) => {
+  const b = new Uint8Array(4);
+  new DataView(b.buffer).setUint32(0, n, true);
+  return b;
+};
+const i64le = (n: number | bigint) => {
+  const b = new Uint8Array(8);
+  new DataView(b.buffer).setBigInt64(0, BigInt(n), true);
+  return b;
+};
+const borshString = (s: string) => {
+  const b = utf8ToBytes(s);
+  return concatBytes(u32le(b.length), b);
+};
+const ixData = (disc: readonly number[], ...parts: Uint8Array[]) =>
+  Buffer.from(concatBytes(Uint8Array.from(disc), ...parts));
+
+/**
+ * Create a group: allocate the keypair account at full size (owner = this program), then
+ * `create_group`. Both the issuer and the new group keypair sign.
+ */
+export function createGroupInstructions(a: {
+  issuer: PublicKey;
+  group: PublicKey;
+  lamports: number;
+  programId?: PublicKey;
+}): TransactionInstruction[] {
+  const programId = a.programId ?? PROGRAM_ID;
+  return [
+    SystemProgram.createAccount({
+      fromPubkey: a.issuer,
+      newAccountPubkey: a.group,
+      lamports: a.lamports,
+      space: GROUP_ACCOUNT_SIZE,
+      programId,
+    }),
+    new TransactionInstruction({
+      programId,
+      keys: [
+        { pubkey: a.issuer, isSigner: true, isWritable: false },
+        { pubkey: a.group, isSigner: false, isWritable: true },
+      ],
+      data: ixData(DISC.ix.createGroup),
+    }),
+  ];
+}
+
+/** `add_members`: append commitments and post the root of the group that includes them. */
+export function addMembersInstruction(a: {
+  issuer: PublicKey;
+  group: PublicKey;
+  commitments: Uint8Array[];
+  newRoot: Uint8Array;
+  programId?: PublicKey;
+}): TransactionInstruction {
+  a.commitments.forEach((c) => need(c, 32, "commitment"));
+  need(a.newRoot, 32, "newRoot");
+  return new TransactionInstruction({
+    programId: a.programId ?? PROGRAM_ID,
+    keys: [
+      { pubkey: a.issuer, isSigner: true, isWritable: false },
+      { pubkey: a.group, isSigner: false, isWritable: true },
+    ],
+    data: ixData(DISC.ix.addMembers, u32le(a.commitments.length), ...a.commitments, a.newRoot),
+  });
+}
+
+/** `remove_member`: zero the leaf at `index` and post the new root. */
+export function removeMemberInstruction(a: {
+  issuer: PublicKey;
+  group: PublicKey;
+  index: number;
+  newRoot: Uint8Array;
+  programId?: PublicKey;
+}): TransactionInstruction {
+  need(a.newRoot, 32, "newRoot");
+  return new TransactionInstruction({
+    programId: a.programId ?? PROGRAM_ID,
+    keys: [
+      { pubkey: a.issuer, isSigner: true, isWritable: false },
+      { pubkey: a.group, isSigner: false, isWritable: true },
+    ],
+    data: ixData(DISC.ix.removeMember, u32le(a.index), a.newRoot),
+  });
+}
+
+/** `create_event`: the host pays for the Event PDA ["event", eventId]. */
+export function createEventInstruction(a: {
+  host: PublicKey;
+  group: PublicKey;
+  eventId: Uint8Array;
+  title: string;
+  lumaId: string;
+  capacity: number;
+  rsvpOpen: number;
+  rsvpClose: number;
+  windowSecs: number;
+  programId?: PublicKey;
+}): TransactionInstruction {
+  need(a.eventId, 16, "eventId");
+  const programId = a.programId ?? PROGRAM_ID;
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: a.host, isSigner: true, isWritable: true },
+      { pubkey: a.group, isSigner: false, isWritable: false },
+      { pubkey: eventPda(a.eventId, programId), isSigner: false, isWritable: true },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    ],
+    data: ixData(
+      DISC.ix.createEvent,
+      a.eventId,
+      borshString(a.title),
+      borshString(a.lumaId),
+      u32le(a.capacity),
+      i64le(a.rsvpOpen),
+      i64le(a.rsvpClose),
+      u32le(a.windowSecs),
+    ),
+  });
+}
+
+/** `set_door_key`: the host registers the door device's public key. */
+export function setDoorKeyInstruction(a: {
+  host: PublicKey;
+  event: PublicKey;
+  doorKey: PublicKey;
+  programId?: PublicKey;
+}): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: a.programId ?? PROGRAM_ID,
+    keys: [
+      { pubkey: a.host, isSigner: true, isWritable: false },
+      { pubkey: a.event, isSigner: false, isWritable: true },
+    ],
+    data: ixData(DISC.ix.setDoorKey, a.doorKey.toBytes()),
+  });
+}
+
+// ---------- invite links: /join#inv=<base64url(group ‖ nonce ‖ sig)> ----------
+
+export interface Invite {
+  group: PublicKey;
+  nonce: Uint8Array;
+  sig: Uint8Array;
+}
+
+const toB64url = (b: Uint8Array) =>
+  btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const fromB64url = (s: string) => {
+  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+};
+
+export function encodeInvite(inv: Invite): string {
+  need(inv.nonce, 16, "nonce");
+  need(inv.sig, 64, "sig");
+  return toB64url(concatBytes(inv.group.toBytes(), inv.nonce, inv.sig));
+}
+
+export function decodeInvite(s: string): Invite {
+  const b = fromB64url(s);
+  if (b.length !== 112) throw new Error("invite must be 112 bytes");
+  return { group: new PublicKey(b.slice(0, 32)), nonce: b.slice(32, 48), sig: b.slice(48, 112) };
+}
+
 /** The `rsvp` instruction: data = disc ‖ proof (256) ‖ root (32) ‖ nullifier (32). */
 export function rsvpInstruction(a: {
   payer: PublicKey;
@@ -318,5 +493,77 @@ export function rsvpInstruction(a: {
       { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
     ],
     data: Buffer.from(concatBytes(Uint8Array.from(DISC.ix.rsvp), a.proof, a.root, a.nullifier)),
+  });
+}
+
+// ---------- check-in: door codes ----------
+
+/** How far the door's clock may differ from the chain's (DOOR_CLOCK_SKEW_SECS in the program). */
+export const DOOR_CLOCK_SKEW_SECS = 60;
+
+/** What a door QR carries: the time it signed and its Ed25519 signature over doorMessage(event, time). */
+export interface DoorCode {
+  unixTime: bigint;
+  sig: Uint8Array;
+}
+
+/** Door code for a URL fragment: base64url(unix time (i64 LE) ‖ signature (64)) = 96 characters. */
+export function encodeDoorCode(c: DoorCode): string {
+  need(c.sig, 64, "door signature");
+  return toB64url(concatBytes(i64le(c.unixTime), c.sig));
+}
+
+export function decodeDoorCode(s: string): DoorCode {
+  const b = fromB64url(s);
+  if (b.length !== 72) throw new Error("door code must be 72 bytes");
+  return { unixTime: new DataView(b.buffer, b.byteOffset).getBigInt64(0, true), sig: b.slice(8) };
+}
+
+/** The program's freshness rule: at most window + skew old, at most skew in the future. */
+export function isDoorCodeFresh(unixTime: bigint, nowSec: number, windowSecs: number): boolean {
+  const age = nowSec - Number(unixTime);
+  return age <= windowSecs + DOOR_CLOCK_SKEW_SECS && -age <= DOOR_CLOCK_SKEW_SECS;
+}
+
+/**
+ * Solana's Ed25519 verification instruction for a door code, in the one layout `check_in`
+ * accepts (programs/private_tickets/src/door.rs): one signature, public key at 16, signature
+ * at 48, the 52-byte door message at 112, everything inside this instruction.
+ */
+export function doorSignatureInstruction(a: { doorKey: PublicKey; event: PublicKey; code: DoorCode }): TransactionInstruction {
+  need(a.code.sig, 64, "door signature");
+  return Ed25519Program.createInstructionWithPublicKey({
+    publicKey: a.doorKey.toBytes(),
+    message: doorMessage(a.event.toBytes(), a.code.unixTime),
+    signature: a.code.sig,
+  });
+}
+
+/** The `check_in` instruction: data = disc ‖ proof (256) ‖ root (32) ‖ nullifier (32). */
+export function checkInInstruction(a: {
+  payer: PublicKey;
+  group: PublicKey;
+  event: PublicKey;
+  proof: Uint8Array;
+  root: Uint8Array;
+  nullifier: Uint8Array;
+  programId?: PublicKey;
+}): TransactionInstruction {
+  need(a.proof, 256, "proof");
+  need(a.root, 32, "root");
+  need(a.nullifier, 32, "nullifier");
+  const programId = a.programId ?? PROGRAM_ID;
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: a.payer, isSigner: true, isWritable: true },
+      { pubkey: a.group, isSigner: false, isWritable: false },
+      { pubkey: a.event, isSigner: false, isWritable: true },
+      { pubkey: markerPda(a.event, KIND_RSVP, a.nullifier, programId), isSigner: false, isWritable: false },
+      { pubkey: markerPda(a.event, KIND_CHECKIN, a.nullifier, programId), isSigner: false, isWritable: true },
+      { pubkey: SYSVAR_INSTRUCTIONS_PUBKEY, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    ],
+    data: ixData(DISC.ix.checkIn, a.proof, a.root, a.nullifier),
   });
 }

@@ -9,7 +9,13 @@
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { utf8ToBytes } from "@noble/hashes/utils.js";
 import { Buffer } from "buffer";
-import { PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
+import {
+  Ed25519Program,
+  PublicKey,
+  SystemProgram,
+  SYSVAR_INSTRUCTIONS_PUBKEY,
+  TransactionInstruction,
+} from "@solana/web3.js";
 
 /** The deployed program (declare_id! in programs/private_tickets/src/lib.rs). */
 export const PROGRAM_ID = new PublicKey("8NTpuydV31kcWpyJLej6GbGbSbvfekEyUtjb7ievEtw5");
@@ -187,6 +193,7 @@ export const DISC = {
     createEvent: [49, 219, 29, 203, 22, 98, 100, 87],
     setDoorKey: [254, 101, 122, 194, 223, 117, 60, 111],
     rsvp: [134, 164, 221, 33, 183, 12, 73, 32],
+    checkIn: [209, 253, 4, 217, 250, 241, 207, 50],
   },
   account: {
     Event: [125, 192, 125, 158, 9, 115, 152, 233],
@@ -485,5 +492,77 @@ export function rsvpInstruction(a: {
       { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
     ],
     data: Buffer.from(concatBytes(Uint8Array.from(DISC.ix.rsvp), a.proof, a.root, a.nullifier)),
+  });
+}
+
+// ---------- check-in: door codes ----------
+
+/** How far the door's clock may differ from the chain's (DOOR_CLOCK_SKEW_SECS in the program). */
+export const DOOR_CLOCK_SKEW_SECS = 60;
+
+/** What a door QR carries: the time it signed and its Ed25519 signature over doorMessage(event, time). */
+export interface DoorCode {
+  unixTime: bigint;
+  sig: Uint8Array;
+}
+
+/** Door code for a URL fragment: base64url(unix time (i64 LE) ‖ signature (64)) = 96 characters. */
+export function encodeDoorCode(c: DoorCode): string {
+  need(c.sig, 64, "door signature");
+  return toB64url(concatBytes(i64le(c.unixTime), c.sig));
+}
+
+export function decodeDoorCode(s: string): DoorCode {
+  const b = fromB64url(s);
+  if (b.length !== 72) throw new Error("door code must be 72 bytes");
+  return { unixTime: new DataView(b.buffer, b.byteOffset).getBigInt64(0, true), sig: b.slice(8) };
+}
+
+/** The program's freshness rule: at most window + skew old, at most skew in the future. */
+export function isDoorCodeFresh(unixTime: bigint, nowSec: number, windowSecs: number): boolean {
+  const age = nowSec - Number(unixTime);
+  return age <= windowSecs + DOOR_CLOCK_SKEW_SECS && -age <= DOOR_CLOCK_SKEW_SECS;
+}
+
+/**
+ * Solana's Ed25519 verification instruction for a door code, in the one layout `check_in`
+ * accepts (programs/private_tickets/src/door.rs): one signature, public key at 16, signature
+ * at 48, the 52-byte door message at 112, everything inside this instruction.
+ */
+export function doorSignatureInstruction(a: { doorKey: PublicKey; event: PublicKey; code: DoorCode }): TransactionInstruction {
+  need(a.code.sig, 64, "door signature");
+  return Ed25519Program.createInstructionWithPublicKey({
+    publicKey: a.doorKey.toBytes(),
+    message: doorMessage(a.event.toBytes(), a.code.unixTime),
+    signature: a.code.sig,
+  });
+}
+
+/** The `check_in` instruction: data = disc ‖ proof (256) ‖ root (32) ‖ nullifier (32). */
+export function checkInInstruction(a: {
+  payer: PublicKey;
+  group: PublicKey;
+  event: PublicKey;
+  proof: Uint8Array;
+  root: Uint8Array;
+  nullifier: Uint8Array;
+  programId?: PublicKey;
+}): TransactionInstruction {
+  need(a.proof, 256, "proof");
+  need(a.root, 32, "root");
+  need(a.nullifier, 32, "nullifier");
+  const programId = a.programId ?? PROGRAM_ID;
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: a.payer, isSigner: true, isWritable: true },
+      { pubkey: a.group, isSigner: false, isWritable: false },
+      { pubkey: a.event, isSigner: false, isWritable: true },
+      { pubkey: markerPda(a.event, KIND_RSVP, a.nullifier, programId), isSigner: false, isWritable: false },
+      { pubkey: markerPda(a.event, KIND_CHECKIN, a.nullifier, programId), isSigner: false, isWritable: true },
+      { pubkey: SYSVAR_INSTRUCTIONS_PUBKEY, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    ],
+    data: ixData(DISC.ix.checkIn, a.proof, a.root, a.nullifier),
   });
 }

@@ -3,6 +3,7 @@
 //! Design: https://claude.ai/artifact/1J8Nqbp3RHUD7fDchhRbDB
 
 pub mod constants;
+pub mod door;
 pub mod error;
 pub mod instructions;
 pub mod state;
@@ -64,5 +65,11 @@ pub mod private_tickets {
     /// Anyone (normally the relayer) submits a member's proof: one RSVP per member per event.
     pub fn rsvp(ctx: Context<Rsvp>, proof: [u8; 256], root: [u8; 32], nullifier: [u8; 32]) -> Result<()> {
         instructions::rsvp::handle_rsvp(ctx, proof, root, nullifier)
+    }
+
+    /// Anyone (normally the relayer) checks a member in at the door: needs their RSVP, a fresh
+    /// door code verified by the Ed25519 instruction just before this one, and a proof bound to it.
+    pub fn check_in(ctx: Context<CheckIn>, proof: [u8; 256], root: [u8; 32], nullifier: [u8; 32]) -> Result<()> {
+        instructions::check_in::handle_check_in(ctx, proof, root, nullifier)
     }
 }

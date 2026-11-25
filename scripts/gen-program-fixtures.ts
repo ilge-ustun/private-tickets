@@ -4,11 +4,13 @@
  *   npx tsx scripts/gen-program-fixtures.ts
  */
 import { writeFileSync } from "node:fs";
+import { ed25519 } from "@noble/curves/ed25519.js";
 import { Identity } from "@semaphore-protocol/identity";
 import { Group } from "@semaphore-protocol/group";
 import { generateProof } from "@semaphore-protocol/proof";
 import {
   bigIntToBytes32,
+  doorMessage,
   eventPda,
   msgCheckinRaw,
   msgRsvpRaw,
@@ -40,6 +42,25 @@ async function rsvpProof(who: Identity, ev: "A" | "B", message = msgRsvpRaw()) {
   return { bytes: toHex(proofToBytes(p.points)), root: hex32(BigInt(p.merkleTreeRoot)), nullifier: hex32(BigInt(p.nullifier)) };
 }
 
+// Door codes. T0 matches the LiteSVM tests' clock; the door key is fixed so proofs can bind its signatures.
+const T0 = 1_800_000_000n;
+const doorSeed = new Uint8Array(32).fill(0xd0);
+const otherDoorSeed = new Uint8Array(32).fill(0xd1);
+const doorSig = (seed: Uint8Array, ev: "A" | "B", ts: bigint) => ed25519.sign(doorMessage(events[ev].pda.toBytes(), ts), seed);
+const door = {
+  pubkey: ed25519.getPublicKey(doorSeed),
+  t0: T0,
+  sig_A_t0: doorSig(doorSeed, "A", T0),
+  sig_A_t15: doorSig(doorSeed, "A", T0 + 15n),
+  sig_B_t0: doorSig(doorSeed, "B", T0),
+  // Same message as sig_A_t0, signed by a key that isn't the event's door.
+  other_pubkey: ed25519.getPublicKey(otherDoorSeed),
+  other_sig_A_t0: doorSig(otherDoorSeed, "A", T0),
+  // Not a signature at all: for the "offsets point at other data" attack.
+  fake_sig: new Uint8Array(64).fill(0x42),
+};
+const checkinProof = (who: Identity, sig: Uint8Array) => rsvpProof(who, "A", msgCheckinRaw(sig));
+
 const proofs = {
   alice_A: await rsvpProof(people.alice, "A"),
   bob_A: await rsvpProof(people.bob, "A"),
@@ -47,6 +68,13 @@ const proofs = {
   alice_B: await rsvpProof(people.alice, "B"),
   // A proof for event A whose message is a check-in message: must not count as an RSVP.
   alice_A_wrong_message: await rsvpProof(people.alice, "A", msgCheckinRaw(new Uint8Array(64))),
+  // Check-in proofs: event A's scope (same nullifier as the RSVP), message bound to a door signature.
+  alice_A_checkin: await checkinProof(people.alice, door.sig_A_t0),
+  alice_A_checkin_t15: await checkinProof(people.alice, door.sig_A_t15),
+  carol_A_checkin: await checkinProof(people.carol, door.sig_A_t0),
+  alice_A_checkin_other_key: await checkinProof(people.alice, door.other_sig_A_t0),
+  alice_A_checkin_door_B: await checkinProof(people.alice, door.sig_B_t0),
+  alice_A_checkin_fake_sig: await checkinProof(people.alice, door.fake_sig),
 };
 
 const out = {
@@ -58,6 +86,7 @@ const out = {
   events: Object.fromEntries(
     Object.entries(events).map(([k, e]) => [k, { id: toHex(e.id), pda: e.pda.toBase58(), pdaHex: toHex(e.pda.toBytes()) }]),
   ),
+  door: Object.fromEntries(Object.entries(door).map(([k, v]) => [k, typeof v === "bigint" ? Number(v) : toHex(v)])),
   proofs,
 };
 writeFileSync("fixtures/program-cases.json", JSON.stringify(out, null, 2) + "\n");
