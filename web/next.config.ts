@@ -14,13 +14,15 @@ const origin = (u: string) => {
     return "";
   }
 };
-const connect = [origin(rpc), origin(rpc).replace(/^http/, "ws"), origin(supabase)].filter(Boolean);
+// Pollar (sponsor payments test): its API and Turnkey's auth proxy.
+const pollar = ["https://sdk.api.pollar.xyz", "https://authproxy.turnkey.com"];
+const connect = [origin(rpc), origin(rpc).replace(/^http/, "ws"), origin(supabase), ...pollar].filter(Boolean);
 const csp = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
   "worker-src 'self' blob:",
   `connect-src 'self' ${connect.join(" ")}`,
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: https://pollar.xyz https://www.pollar.xyz",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
   "object-src 'none'",

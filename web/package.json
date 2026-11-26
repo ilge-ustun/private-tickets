@@ -15,6 +15,8 @@
   },
   "dependencies": {
     "@noble/curves": "2.4.0",
+    "@pollar/core": "0.12.0",
+    "@pollar/react": "0.12.0",
     "@ptix/protocol": "0.1.0",
     "@semaphore-protocol/group": "4.14.5",
     "@semaphore-protocol/identity": "4.14.5",
