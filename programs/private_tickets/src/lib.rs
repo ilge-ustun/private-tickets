@@ -72,4 +72,27 @@ pub mod private_tickets {
     pub fn check_in(ctx: Context<CheckIn>, proof: [u8; 256], root: [u8; 32], nullifier: [u8; 32]) -> Result<()> {
         instructions::check_in::handle_check_in(ctx, proof, root, nullifier)
     }
+
+    /// Sponsor: a perk for the people who checked in to an event, paid from a funded vault.
+    pub fn create_perk(
+        ctx: Context<CreatePerk>,
+        perk_id: [u8; 16],
+        title: String,
+        amount: u64,
+        max_claims: u32,
+        expires_at: i64,
+    ) -> Result<()> {
+        instructions::perk::handle_create_perk(ctx, perk_id, title, amount, max_claims, expires_at)
+    }
+
+    /// Anyone (normally the relayer) claims a perk for an attendee, to the recipient named in the proof.
+    pub fn claim_perk(
+        ctx: Context<ClaimPerk>,
+        proof: [u8; 256],
+        root: [u8; 32],
+        nullifier: [u8; 32],
+        recipient: Pubkey,
+    ) -> Result<()> {
+        instructions::perk::handle_claim_perk(ctx, proof, root, nullifier, recipient)
+    }
 }

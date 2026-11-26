@@ -5,6 +5,9 @@
 //   ptix:rsvp:<event>      the transaction of this browser's RSVP, to show "you're going"
 //   ptix:checkin:<event>   the transaction of this browser's check-in
 //   ptix:door:<event>      the door device's key for that event (on the door screen only)
+//   ptix:key:sponsor       the sponsor's devnet key (funds perks)
+//   ptix:key:wallet        a fresh wallet that only receives perks and spends them (x402); it is
+//                          never linked to the identity on-chain, only to the anonymous ticket
 //   ptix:removed:<group>   commitments the issuer removed, so they don't reappear as pending
 import { Keypair } from "@solana/web3.js";
 import { Identity } from "@semaphore-protocol/identity";
@@ -25,7 +28,7 @@ function write(key: string, value: string | null) {
   }
 }
 
-export type Role = "issuer" | "host";
+export type Role = "issuer" | "host" | "sponsor" | "wallet";
 
 export function loadOrCreateKeypair(role: Role): Keypair {
   const key = `ptix:key:${role}`;
@@ -36,7 +39,7 @@ export function loadOrCreateKeypair(role: Role): Keypair {
   return kp;
 }
 
-/** This browser's issuer or host key, if it has one (without creating it). */
+/** This browser's key for a role, if it has one (without creating it). */
 export function readKeypair(role: Role): Keypair | null {
   const saved = read(`ptix:key:${role}`);
   return saved ? Keypair.fromSecretKey(Uint8Array.from(JSON.parse(saved))) : null;

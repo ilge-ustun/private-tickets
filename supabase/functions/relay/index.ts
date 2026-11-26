@@ -7,6 +7,7 @@
 //   4. simulate the transaction (runs the real on-chain verifier), then send
 // Body: { action: "rsvp",    event: base58, proof: hex256, root: hex32, nullifier: hex32 }
 //       { action: "checkin", event, proof, root, nullifier, door: the QR's door code (base64url) }
+//       { action: "perk",    event, perk: base58, proof, root, nullifier, recipient: base58 }
 // Nothing here logs IP addresses or nullifiers.
 import { ed25519 } from "@noble/curves/ed25519.js";
 import {
@@ -19,7 +20,10 @@ import {
 } from "@solana/web3.js";
 import { createClient } from "@supabase/supabase-js";
 import {
+  associatedTokenAddress,
   checkInInstruction,
+  claimPerkInstruction,
+  createAtaIdempotentInstruction,
   decodeDoorCode,
   doorMessage,
   doorSignatureInstruction,
@@ -31,13 +35,18 @@ import {
   markerPda,
   parseEvent,
   parseGroup,
+  parsePerk,
+  PERK_CLAIM_ACCOUNT_SIZE,
+  perkClaimPda,
   PROGRAM_ID,
   rsvpInstruction,
   toHex,
+  tokenAccountAmount,
 } from "../_shared/protocol.ts";
 import { cors, env, hexBytes, json, serviceKey } from "../_shared/http.ts";
 
 const MARKER_SPACE = 8 + 32 + 1 + 32 + 8;
+const TOKEN_ACCOUNT_SPACE = 165;
 const SIG_FEE = 5000;
 
 /** Poll the signature status (the public devnet RPC rate-limits websocket subscriptions). */
@@ -55,18 +64,23 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json(405, { error: "POST only" });
 
-  let action: "rsvp" | "checkin";
+  let action: "rsvp" | "checkin" | "perk";
   let event: PublicKey, proof: Uint8Array, root: Uint8Array, nullifier: Uint8Array;
   let code: DoorCode | null = null;
+  let perk: PublicKey | null = null, recipient: PublicKey | null = null;
   try {
     const body = await req.json();
-    if (body.action !== "rsvp" && body.action !== "checkin") return json(400, { error: "unsupported action" });
+    if (!["rsvp", "checkin", "perk"].includes(body.action)) return json(400, { error: "unsupported action" });
     action = body.action;
     event = new PublicKey(String(body.event));
     proof = hexBytes(body.proof, 256, "proof");
     root = hexBytes(body.root, 32, "root");
     nullifier = hexBytes(body.nullifier, 32, "nullifier");
     if (action === "checkin") code = decodeDoorCode(String(body.door ?? ""));
+    if (action === "perk") {
+      perk = new PublicKey(String(body.perk));
+      recipient = new PublicKey(String(body.recipient));
+    }
   } catch (e) {
     return json(400, { error: e instanceof Error ? e.message : "bad request" });
   }
@@ -90,7 +104,34 @@ Deno.serve(async (req) => {
 
   let ixs: TransactionInstruction[];
   let signatures = 1;
-  if (action === "rsvp") {
+  let accountSpace = MARKER_SPACE; // rent the relayer pays for the new account(s)
+  // The lock row and the caps count per (event_pk, action): for perks, per perk.
+  let capKey = event.toBase58();
+  let capLimit = ev.capacity;
+  let created = action === "rsvp" ? rsvpMarker : checkinMarker;
+  if (action === "perk") {
+    const p = perk!, to = recipient!;
+    const perkAcc = await conn.getAccountInfo(p);
+    if (!perkAcc || !perkAcc.owner.equals(PROGRAM_ID)) return json(404, { error: "unknown perk" });
+    const pk = parsePerk(perkAcc.data);
+    if (!pk.event.equals(event)) return json(400, { error: "this perk is for another event" });
+    if (now > pk.expiresAt) return json(409, { error: "this perk has expired" });
+    if (pk.claims >= pk.maxClaims) return json(409, { error: "all of this perk has been claimed" });
+    if (tokenAccountAmount((await conn.getAccountInfo(pk.vault))?.data) < pk.amount) return json(409, { error: "the perk's vault is empty" });
+    if (!(await conn.getAccountInfo(checkinMarker))) return json(409, { error: "only people who checked in can claim this" });
+    const claim = perkClaimPda(p, nullifier);
+    if (await conn.getAccountInfo(claim)) return json(409, { error: "this ticket already claimed this perk" });
+    const recipientToken = associatedTokenAddress(to, pk.mint);
+    if (!(await conn.getAccountInfo(recipientToken))) accountSpace += TOKEN_ACCOUNT_SPACE;
+    accountSpace += PERK_CLAIM_ACCOUNT_SIZE - MARKER_SPACE;
+    ixs = [
+      createAtaIdempotentInstruction(relayer.publicKey, to, pk.mint),
+      claimPerkInstruction({ payer: relayer.publicKey, group: ev.group, event, perk: p, mint: pk.mint, proof, root, nullifier, recipient: to }),
+    ];
+    capKey = p.toBase58();
+    capLimit = pk.maxClaims;
+    created = claim;
+  } else if (action === "rsvp") {
     if (now < ev.rsvpOpen || now > ev.rsvpClose) return json(409, { error: "registration is not open" });
     if (ev.rsvpCount >= ev.capacity) return json(409, { error: "the event is full" });
     if (await conn.getAccountInfo(rsvpMarker)) return json(409, { error: "this member already RSVP'd" });
@@ -115,10 +156,10 @@ Deno.serve(async (req) => {
   const { count: eventCount } = await db
     .from("relay_requests")
     .select("*", { count: "exact", head: true })
-    .eq("event_pk", event.toBase58())
+    .eq("event_pk", capKey)
     .eq("action", action)
     .neq("status", "failed");
-  if ((eventCount ?? 0) >= ev.capacity) return json(429, { error: "relayer limit for this event reached" });
+  if ((eventCount ?? 0) >= capLimit) return json(429, { error: "relayer limit for this event reached" });
   const midnight = new Date();
   midnight.setUTCHours(0, 0, 0, 0);
   const { data: spentRows } = await db
@@ -127,13 +168,13 @@ Deno.serve(async (req) => {
     .eq("status", "sent")
     .gte("created_at", midnight.toISOString());
   const spent = (spentRows ?? []).reduce((s: number, r: { lamports: number }) => s + Number(r.lamports), 0);
-  const cost = SIG_FEE * signatures + (await conn.getMinimumBalanceForRentExemption(MARKER_SPACE));
+  const cost = SIG_FEE * signatures + (await conn.getMinimumBalanceForRentExemption(accountSpace));
   if (spent + cost > Number(Deno.env.get("DAILY_LAMPORT_BUDGET") ?? 1_000_000_000)) {
     return json(429, { error: "relayer daily budget reached" });
   }
 
   // 3. Lock: one request in flight per (event, action, nullifier).
-  const key = { event_pk: event.toBase58(), action, nullifier: toHex(nullifier) };
+  const key = { event_pk: capKey, action, nullifier: toHex(nullifier) };
   const { error: lockErr } = await db.from("relay_requests").insert({ ...key, status: "pending" });
   if (lockErr) {
     if (lockErr.code === "23505") return json(409, { error: "already submitted" });
@@ -162,7 +203,7 @@ Deno.serve(async (req) => {
       return json(502, { error: "transaction failed on-chain", sig });
     }
     await db.from("relay_requests").update({ status: "sent", sig, lamports: cost, updated_at: new Date().toISOString() }).match(key);
-    return json(200, { sig, marker: (action === "rsvp" ? rsvpMarker : checkinMarker).toBase58() });
+    return json(200, { sig, marker: created.toBase58() });
   } catch (e) {
     await release();
     // The message names what failed (e.g. an RPC error); it never contains keys or request data.

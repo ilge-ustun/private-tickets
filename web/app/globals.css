@@ -128,3 +128,10 @@ ol.steps li { margin: 6px 0; }
 .check-ok span { color: var(--ok); font-weight: 700; }
 .check-err { color: var(--err); }
 .check-err span { font-weight: 700; }
+
+/* Perks */
+.perk-list { list-style: none; padding: 0; margin: 0 0 12px; }
+.perk-list li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.slides { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 8px; }
+.slides section { margin: 8px 0; }
+.slides h4 { margin: 0 0 4px; }

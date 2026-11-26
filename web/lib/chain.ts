@@ -6,15 +6,23 @@ import {
   bytesToBigInt,
   DISC,
   GROUP_ACCOUNT_SIZE,
+  associatedTokenAddress,
   MARKER_ACCOUNT_SIZE,
   parseEvent,
   parseGroup,
   parseMarker,
+  parsePerk,
+  parsePerkClaim,
+  PERK_CLAIM_ACCOUNT_SIZE,
+  tokenAccountAmount,
+  USDC_DEVNET_MINT,
   PROGRAM_ID,
   toHex,
   type EventAccount,
   type GroupAccount,
   type MarkerAccount,
+  type PerkAccount,
+  type PerkClaimAccount,
 } from "@ptix/protocol";
 import { Buffer } from "buffer";
 import { RPC_URL } from "./config";
@@ -109,6 +117,42 @@ export async function markersByEvent(event: PublicKey): Promise<(MarkerAccount &
   });
   return accs.map((a) => ({ address: a.pubkey, ...parseMarker(a.account.data) }));
 }
+
+const discFilter = (disc: readonly number[]) => ({
+  memcmp: { offset: 0, bytes: Buffer.from(disc).toString("base64"), encoding: "base64" as const },
+});
+
+/** Perks for `event` (Perk discriminator, then sponsor, then the event at byte 40). */
+export async function perksByEvent(event: PublicKey): Promise<(PerkAccount & { address: PublicKey })[]> {
+  const accs = await connection().getProgramAccounts(PROGRAM_ID, {
+    filters: [discFilter(DISC.account.Perk), { memcmp: { offset: 40, bytes: event.toBase58() } }],
+  });
+  return accs.map((a) => ({ address: a.pubkey, ...parsePerk(a.account.data) }));
+}
+
+/** Every claim of `perk`, straight from the chain (the perk is at byte 8). */
+export async function claimsByPerk(perk: PublicKey): Promise<(PerkClaimAccount & { address: PublicKey })[]> {
+  const accs = await connection().getProgramAccounts(PROGRAM_ID, {
+    filters: [
+      { dataSize: PERK_CLAIM_ACCOUNT_SIZE },
+      discFilter(DISC.account.PerkClaim),
+      { memcmp: { offset: 8, bytes: perk.toBase58() } },
+    ],
+  });
+  return accs.map((a) => ({ address: a.pubkey, ...parsePerkClaim(a.account.data) }));
+}
+
+/** Token balance (base units) of `owner`'s associated account for `mint`; 0 if it has none. */
+export async function tokenBalance(owner: PublicKey, mint: PublicKey = USDC_DEVNET_MINT): Promise<bigint> {
+  const acc = await connection().getAccountInfo(associatedTokenAddress(owner, mint));
+  return tokenAccountAmount(acc?.data);
+}
+
+/** USDC amount for display: 100000n → "0.10". */
+export const usdc = (base: bigint) => {
+  const s = (Number(base) / 1e6).toFixed(6).replace(/0+$/, "");
+  return s.endsWith(".") ? s + "00" : s.split(".")[1].length === 1 ? s + "0" : s;
+};
 
 const UPGRADEABLE_LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 

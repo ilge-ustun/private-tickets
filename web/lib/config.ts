@@ -8,3 +8,6 @@ export const ARTIFACTS = { wasm: "/artifacts/semaphore-10.wasm", zkey: "/artifac
 
 export const explorerTx = (sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=devnet`;
 export const explorerAddress = (a: string) => `https://explorer.solana.com/address/${a}?cluster=devnet`;
+
+/** x402 payments: Solana devnet (CAIP-2 id), settled by a public facilitator. */
+export const X402_DEVNET = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1";

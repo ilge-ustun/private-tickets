@@ -6,6 +6,7 @@ import { PublicKey } from "@solana/web3.js";
 import type { Identity } from "@semaphore-protocol/identity";
 import { bigIntToBytes32, msgRsvpRaw, scopeRaw, toHex, type EventAccount, type GroupAccount } from "@ptix/protocol";
 import { Card, errMsg, short, Status, type StatusT } from "@/components/ui";
+import { AttendeePerks } from "@/components/perks";
 import { explorerAddress, explorerTx } from "@/lib/config";
 import { fetchEvent, fetchGroup } from "@/lib/chain";
 import { loadIdentity, readValue, writeValue } from "@/lib/local";
@@ -174,6 +175,8 @@ export default function EventPage() {
         )}
         <Status s={status} />
       </Card>
+
+      {identity && going && <AttendeePerks eventPk={eventPk} ev={ev} identity={identity} checkedIn={!!checkedIn} />}
 
       <p className="muted">
         Event <a href={explorerAddress(eventPk.toBase58())} target="_blank" rel="noreferrer">{short(eventPk.toBase58(), 6)}</a> · group{" "}

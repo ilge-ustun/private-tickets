@@ -45,6 +45,18 @@ export function markerPda(
   )[0];
 }
 
+/** Perk PDA: ["perk", perk_id (16 bytes)]. */
+export function perkPda(perkId: Uint8Array, programId: PublicKey = PROGRAM_ID): PublicKey {
+  if (perkId.length !== 16) throw new Error("perkId must be 16 bytes");
+  return PublicKey.findProgramAddressSync([utf8ToBytes("perk"), perkId], programId)[0];
+}
+
+/** Perk claim PDA: ["perk_claim", perk, nullifier (32 bytes)]. Existing means claimed. */
+export function perkClaimPda(perk: PublicKey, nullifier: Uint8Array, programId: PublicKey = PROGRAM_ID): PublicKey {
+  if (nullifier.length !== 32) throw new Error("nullifier must be 32 bytes");
+  return PublicKey.findProgramAddressSync([utf8ToBytes("perk_claim"), perk.toBytes(), nullifier], programId)[0];
+}
+
 /** Size of the Group account: 8 discriminator + 32 + 32 + 4 + 4 + 16 × 48 + 1024 × 32. */
 export const GROUP_ACCOUNT_SIZE = 8 + 32 + 32 + 4 + 4 + 16 * 48 + 1024 * 32;
 
@@ -195,11 +207,15 @@ export const DISC = {
     setDoorKey: [254, 101, 122, 194, 223, 117, 60, 111],
     rsvp: [134, 164, 221, 33, 183, 12, 73, 32],
     checkIn: [209, 253, 4, 217, 250, 241, 207, 50],
+    createPerk: [48, 204, 67, 28, 230, 199, 6, 245],
+    claimPerk: [177, 211, 55, 37, 254, 158, 206, 245],
   },
   account: {
     Event: [125, 192, 125, 158, 9, 115, 152, 233],
     Group: [209, 249, 208, 63, 182, 89, 186, 254],
     Marker: [190, 81, 208, 182, 158, 86, 51, 154],
+    Perk: [2, 34, 178, 63, 67, 155, 249, 194],
+    PerkClaim: [40, 107, 239, 217, 42, 130, 15, 121],
   },
 } as const;
 
@@ -256,6 +272,28 @@ export function isRootAccepted(g: GroupAccount, root: Uint8Array, nowSec: number
   if (eqBytes(g.currentRoot, root)) return true;
   const e = g.roots.find((r) => r.supersededAt !== 0 && eqBytes(r.root, root));
   return !!e && nowSec <= e.supersededAt + ROOT_EXPIRY_SECS;
+}
+
+/** Size of a Marker account: 8 discriminator + event 32 + kind 1 + nullifier 32 + created_at 8. */
+export const MARKER_ACCOUNT_SIZE = 8 + 32 + 1 + 32 + 8;
+
+export interface MarkerAccount {
+  event: PublicKey;
+  kind: number;
+  nullifier: Uint8Array;
+  createdAt: number;
+}
+
+/** Decode a nullifier Marker (one per RSVP or check-in). The event is at byte 8, the kind at 40. */
+export function parseMarker(data: Uint8Array): MarkerAccount {
+  if (!hasDisc(data, DISC.account.Marker) || data.length !== MARKER_ACCOUNT_SIZE) throw new Error("not a Marker account");
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  return {
+    event: new PublicKey(data.slice(8, 40)),
+    kind: data[40],
+    nullifier: data.slice(41, 73),
+    createdAt: Number(dv.getBigInt64(73, true)),
+  };
 }
 
 export interface EventAccount {
@@ -566,4 +604,178 @@ export function checkInInstruction(a: {
     ],
     data: ixData(DISC.ix.checkIn, a.proof, a.root, a.nullifier),
   });
+}
+
+// ---------- perks (an anonymous token payout to people who checked in) ----------
+
+/** Classic SPL Token, Associated Token Account program, and Circle's devnet USDC mint. */
+export const TOKEN_PROGRAM_ID = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+export const ATA_PROGRAM_ID = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+export const USDC_DEVNET_MINT = new PublicKey("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+export const USDC_DECIMALS = 6;
+
+/** The associated token account of `owner` for `mint` (works for PDA owners too). */
+export function associatedTokenAddress(owner: PublicKey, mint: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync([owner.toBytes(), TOKEN_PROGRAM_ID.toBytes(), mint.toBytes()], ATA_PROGRAM_ID)[0];
+}
+
+/** ATA program CreateIdempotent: creates `owner`'s token account for `mint` if missing; `payer` pays rent. */
+export function createAtaIdempotentInstruction(payer: PublicKey, owner: PublicKey, mint: PublicKey): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: ATA_PROGRAM_ID,
+    keys: [
+      { pubkey: payer, isSigner: true, isWritable: true },
+      { pubkey: associatedTokenAddress(owner, mint), isSigner: false, isWritable: true },
+      { pubkey: owner, isSigner: false, isWritable: false },
+      { pubkey: mint, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from([1]),
+  });
+}
+
+/** SPL Token Transfer (instruction 3): `amount` base units from `source` to `dest`, signed by `owner`. */
+export function splTransferInstruction(source: PublicKey, dest: PublicKey, owner: PublicKey, amount: bigint): TransactionInstruction {
+  const data = new Uint8Array(9);
+  data[0] = 3;
+  new DataView(data.buffer).setBigUint64(1, amount, true);
+  return new TransactionInstruction({
+    programId: TOKEN_PROGRAM_ID,
+    keys: [
+      { pubkey: source, isSigner: false, isWritable: true },
+      { pubkey: dest, isSigner: false, isWritable: true },
+      { pubkey: owner, isSigner: true, isWritable: false },
+    ],
+    data: Buffer.from(data),
+  });
+}
+
+/** Amount (base units) of a classic SPL token account, or 0n if the account doesn't exist. */
+export function tokenAccountAmount(data: Uint8Array | null | undefined): bigint {
+  if (!data || data.length !== 165) return 0n;
+  return new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(64, true);
+}
+
+/** `create_perk`: the sponsor's vault (the perk's ATA) must already hold amount × maxClaims. */
+export function createPerkInstruction(a: {
+  sponsor: PublicKey;
+  event: PublicKey;
+  perkId: Uint8Array;
+  title: string;
+  mint: PublicKey;
+  amount: bigint;
+  maxClaims: number;
+  expiresAt: number;
+  programId?: PublicKey;
+}): TransactionInstruction {
+  need(a.perkId, 16, "perkId");
+  const programId = a.programId ?? PROGRAM_ID;
+  const perk = perkPda(a.perkId, programId);
+  const amount = new Uint8Array(8);
+  new DataView(amount.buffer).setBigUint64(0, a.amount, true);
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: a.sponsor, isSigner: true, isWritable: true },
+      { pubkey: a.event, isSigner: false, isWritable: false },
+      { pubkey: perk, isSigner: false, isWritable: true },
+      { pubkey: a.mint, isSigner: false, isWritable: false },
+      { pubkey: associatedTokenAddress(perk, a.mint), isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    ],
+    data: ixData(DISC.ix.createPerk, a.perkId, borshString(a.title), amount, u32le(a.maxClaims), i64le(a.expiresAt)),
+  });
+}
+
+/** `claim_perk`: pays the perk's amount to `recipient`'s token account (create it first). */
+export function claimPerkInstruction(a: {
+  payer: PublicKey;
+  group: PublicKey;
+  event: PublicKey;
+  perk: PublicKey;
+  mint: PublicKey;
+  proof: Uint8Array;
+  root: Uint8Array;
+  nullifier: Uint8Array;
+  recipient: PublicKey;
+  programId?: PublicKey;
+}): TransactionInstruction {
+  need(a.proof, 256, "proof");
+  need(a.root, 32, "root");
+  need(a.nullifier, 32, "nullifier");
+  const programId = a.programId ?? PROGRAM_ID;
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: a.payer, isSigner: true, isWritable: true },
+      { pubkey: a.group, isSigner: false, isWritable: false },
+      { pubkey: a.event, isSigner: false, isWritable: false },
+      { pubkey: a.perk, isSigner: false, isWritable: true },
+      { pubkey: markerPda(a.event, KIND_CHECKIN, a.nullifier, programId), isSigner: false, isWritable: false },
+      { pubkey: perkClaimPda(a.perk, a.nullifier, programId), isSigner: false, isWritable: true },
+      { pubkey: associatedTokenAddress(a.perk, a.mint), isSigner: false, isWritable: true },
+      { pubkey: associatedTokenAddress(a.recipient, a.mint), isSigner: false, isWritable: true },
+      { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    ],
+    data: ixData(DISC.ix.claimPerk, a.proof, a.root, a.nullifier, a.recipient.toBytes()),
+  });
+}
+
+export interface PerkAccount {
+  sponsor: PublicKey;
+  event: PublicKey;
+  perkId: Uint8Array;
+  title: string;
+  mint: PublicKey;
+  vault: PublicKey;
+  amount: bigint;
+  maxClaims: number;
+  claims: number;
+  expiresAt: number;
+}
+
+/** Decode a Perk account (borsh). The event is at byte 40 (after the sponsor). */
+export function parsePerk(data: Uint8Array): PerkAccount {
+  if (!hasDisc(data, DISC.account.Perk)) throw new Error("not a Perk account");
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let o = 8;
+  const pk = () => new PublicKey(data.slice(o, (o += 32)));
+  const sponsor = pk();
+  const event = pk();
+  const perkId = data.slice(o, (o += 16));
+  const n = dv.getUint32(o, true);
+  o += 4;
+  const title = new TextDecoder().decode(data.slice(o, (o += n)));
+  const mint = pk();
+  const vault = pk();
+  const amount = dv.getBigUint64(o, true);
+  o += 8;
+  const maxClaims = dv.getUint32(o, true);
+  const claims = dv.getUint32(o + 4, true);
+  const expiresAt = Number(dv.getBigInt64(o + 8, true));
+  return { sponsor, event, perkId, title, mint, vault, amount, maxClaims, claims, expiresAt };
+}
+
+/** Size of a PerkClaim account: 8 + perk 32 + nullifier 32 + recipient 32 + created_at 8. */
+export const PERK_CLAIM_ACCOUNT_SIZE = 8 + 32 + 32 + 32 + 8;
+
+export interface PerkClaimAccount {
+  perk: PublicKey;
+  nullifier: Uint8Array;
+  recipient: PublicKey;
+  createdAt: number;
+}
+
+/** Decode a PerkClaim. The perk is at byte 8. */
+export function parsePerkClaim(data: Uint8Array): PerkClaimAccount {
+  if (!hasDisc(data, DISC.account.PerkClaim) || data.length !== PERK_CLAIM_ACCOUNT_SIZE) throw new Error("not a PerkClaim account");
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  return {
+    perk: new PublicKey(data.slice(8, 40)),
+    nullifier: data.slice(40, 72),
+    recipient: new PublicKey(data.slice(72, 104)),
+    createdAt: Number(dv.getBigInt64(104, true)),
+  };
 }

@@ -21,7 +21,7 @@ import {
 } from "@ptix/protocol";
 import { Card, errMsg, Status, type StatusT } from "@/components/ui";
 import { explorerTx } from "@/lib/config";
-import { fetchEvent, fetchGroup } from "@/lib/chain";
+import { fetchEvent, fetchGroup, perksByEvent } from "@/lib/chain";
 import { loadIdentity, readValue, writeValue } from "@/lib/local";
 import { preloadArtifacts, proveMembership } from "@/lib/prove";
 import { callFunction } from "@/lib/supabase";
@@ -39,6 +39,7 @@ export default function CheckInPage() {
   const [done, setDone] = useState<{ sig: string; secs?: string; now: boolean } | null>(null);
   const [loadError, setLoadError] = useState("");
   const [status, setStatus] = useState<StatusT>(null);
+  const [perkCount, setPerkCount] = useState(0);
   const started = useRef(false);
 
   useEffect(() => {
@@ -68,6 +69,7 @@ export default function CheckInPage() {
     readCode();
     window.addEventListener("hashchange", readCode);
     preloadArtifacts();
+    perksByEvent(pk).then((l) => setPerkCount(l.length), () => {});
     (async () => {
       const e = await fetchEvent(pk);
       setEv(e);
@@ -139,6 +141,11 @@ export default function CheckInPage() {
           {done.secs && <>Your proof took {done.secs} s; the relayer paid the fee. </>}
           {explorerLink}
         </p>
+        {perkCount > 0 && (
+          <p>
+            <Link href={`/e/${eventPk.toBase58()}`}>A sponsor perk is waiting for you →</Link>
+          </p>
+        )}
       </div>
     );
   } else if (done) {

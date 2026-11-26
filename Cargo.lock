@@ -2143,6 +2143,7 @@ dependencies = [
  "groth16-solana",
  "litesvm",
  "serde_json",
+ "solana-account",
  "solana-instructions-sysvar 3.0.1",
  "solana-keccak-hasher",
  "solana-keypair",

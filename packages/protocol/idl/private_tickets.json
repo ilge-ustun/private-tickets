@@ -147,6 +147,137 @@
       ]
     },
     {
+      "name": "claim_perk",
+      "docs": [
+        "Anyone (normally the relayer) claims a perk for an attendee, to the recipient named in the proof."
+      ],
+      "discriminator": [
+        177,
+        211,
+        55,
+        37,
+        254,
+        158,
+        206,
+        245
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "group",
+          "relations": [
+            "event"
+          ]
+        },
+        {
+          "name": "event",
+          "relations": [
+            "perk"
+          ]
+        },
+        {
+          "name": "perk",
+          "writable": true
+        },
+        {
+          "name": "checkin_marker",
+          "docs": [
+            "Only people who checked in: fails with AccountNotInitialized if this ticket didn't."
+          ]
+        },
+        {
+          "name": "claim",
+          "docs": [
+            "One claim per ticket: `init` fails if this nullifier already claimed this perk."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  107,
+                  95,
+                  99,
+                  108,
+                  97,
+                  105,
+                  109
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "perk"
+              },
+              {
+                "kind": "arg",
+                "path": "nullifier"
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "relations": [
+            "perk"
+          ]
+        },
+        {
+          "name": "recipient_token",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "proof",
+          "type": {
+            "array": [
+              "u8",
+              256
+            ]
+          }
+        },
+        {
+          "name": "root",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "nullifier",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "recipient",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
       "name": "create_event",
       "docs": [
         "Host: create an event for a group."
@@ -259,6 +390,90 @@
         }
       ],
       "args": []
+    },
+    {
+      "name": "create_perk",
+      "docs": [
+        "Sponsor: a perk for the people who checked in to an event, paid from a funded vault."
+      ],
+      "discriminator": [
+        48,
+        204,
+        67,
+        28,
+        230,
+        199,
+        6,
+        245
+      ],
+      "accounts": [
+        {
+          "name": "sponsor",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "event"
+        },
+        {
+          "name": "perk",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  107
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "perk_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint"
+        },
+        {
+          "name": "vault"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "perk_id",
+          "type": {
+            "array": [
+              "u8",
+              16
+            ]
+          }
+        },
+        {
+          "name": "title",
+          "type": "string"
+        },
+        {
+          "name": "amount",
+          "type": "u64"
+        },
+        {
+          "name": "max_claims",
+          "type": "u32"
+        },
+        {
+          "name": "expires_at",
+          "type": "i64"
+        }
+      ]
     },
     {
       "name": "remove_member",
@@ -452,6 +667,32 @@
         51,
         154
       ]
+    },
+    {
+      "name": "Perk",
+      "discriminator": [
+        2,
+        34,
+        178,
+        63,
+        67,
+        155,
+        249,
+        194
+      ]
+    },
+    {
+      "name": "PerkClaim",
+      "discriminator": [
+        40,
+        107,
+        239,
+        217,
+        42,
+        130,
+        15,
+        121
+      ]
     }
   ],
   "errors": [
@@ -544,6 +785,31 @@
       "code": 6017,
       "name": "DoorCodeExpired",
       "msg": "The door code is too old, or from the future"
+    },
+    {
+      "code": 6018,
+      "name": "InvalidPerkSettings",
+      "msg": "Invalid perk settings"
+    },
+    {
+      "code": 6019,
+      "name": "InvalidTokenAccount",
+      "msg": "Not the expected token account or mint"
+    },
+    {
+      "code": 6020,
+      "name": "VaultUnderfunded",
+      "msg": "The perk's vault holds less than amount × max claims"
+    },
+    {
+      "code": 6021,
+      "name": "PerkExpired",
+      "msg": "This perk has expired"
+    },
+    {
+      "code": 6022,
+      "name": "PerkExhausted",
+      "msg": "All of this perk has been claimed"
     }
   ],
   "types": [
@@ -730,6 +996,106 @@
       }
     },
     {
+      "name": "Perk",
+      "docs": [
+        "A sponsor's perk for the people who checked in to an event: `amount` tokens (e.g. devnet USDC)",
+        "per claim, paid from a vault the perk owns. PDA: [\"perk\", perk_id]."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsor",
+            "type": "pubkey"
+          },
+          {
+            "name": "event",
+            "type": "pubkey"
+          },
+          {
+            "name": "perk_id",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "title",
+            "type": "string"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "vault",
+            "docs": [
+              "The perk PDA's associated token account for `mint`."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "Base units per claim (USDC has 6 decimals: 100_000 = 0.10 USDC)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "max_claims",
+            "type": "u32"
+          },
+          {
+            "name": "claims",
+            "type": "u32"
+          },
+          {
+            "name": "expires_at",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerkClaim",
+      "docs": [
+        "One claim per ticket. PDA: [\"perk_claim\", perk, nullifier]. Existing means claimed; the fields",
+        "let a sponsor recount claims with getProgramAccounts."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "perk",
+            "type": "pubkey"
+          },
+          {
+            "name": "nullifier",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "recipient",
+            "type": "pubkey"
+          },
+          {
+            "name": "created_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
       "name": "RootEntry",
       "docs": [
         "One root in the Group's recent-root ring."
@@ -797,6 +1163,16 @@
       "name": "NULLIFIER_SEED",
       "type": "bytes",
       "value": "[110, 117, 108, 108, 105, 102, 105, 101, 114]"
+    },
+    {
+      "name": "PERK_CLAIM_SEED",
+      "type": "bytes",
+      "value": "[112, 101, 114, 107, 95, 99, 108, 97, 105, 109]"
+    },
+    {
+      "name": "PERK_SEED",
+      "type": "bytes",
+      "value": "[112, 101, 114, 107]"
     },
     {
       "name": "ROOT_EXPIRY_SECS",

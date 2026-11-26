@@ -39,4 +39,15 @@ pub enum ErrorCode {
     WrongDoorEvent,
     #[msg("The door code is too old, or from the future")]
     DoorCodeExpired,
+    // Perks. New codes go at the end so existing ones keep their numbers.
+    #[msg("Invalid perk settings")]
+    InvalidPerkSettings,
+    #[msg("Not the expected token account or mint")]
+    InvalidTokenAccount,
+    #[msg("The perk's vault holds less than amount × max claims")]
+    VaultUnderfunded,
+    #[msg("This perk has expired")]
+    PerkExpired,
+    #[msg("All of this perk has been claimed")]
+    PerkExhausted,
 }

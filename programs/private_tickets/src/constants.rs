@@ -28,6 +28,17 @@ pub const KIND_CHECKIN: u8 = 2;
 #[constant]
 pub const DOOR_CLOCK_SKEW_SECS: i64 = 60;
 
+#[constant]
+pub const PERK_SEED: &[u8] = b"perk";
+
+#[constant]
+pub const PERK_CLAIM_SEED: &[u8] = b"perk_claim";
+
+/// SPL Token (classic) and Associated Token Account programs. Perks pay out classic SPL tokens
+/// such as devnet USDC; the vault is the perk PDA's associated token account.
+pub const TOKEN_PROGRAM_ID: Pubkey = Pubkey::from_str_const("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+pub const ATA_PROGRAM_ID: Pubkey = Pubkey::from_str_const("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+
 pub const MAX_TITLE_LEN: usize = 64;
 pub const MAX_LUMA_ID_LEN: usize = 32;
 

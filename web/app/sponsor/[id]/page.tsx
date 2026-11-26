@@ -19,6 +19,7 @@ import {
   type MarkerAccount,
 } from "@ptix/protocol";
 import { Card, errMsg, short } from "@/components/ui";
+import { SponsorPerks } from "@/components/perks";
 import { explorerAddress } from "@/lib/config";
 import { fetchEvent, fetchGroup, markersByEvent, programUpgradeInfo, rootMatches } from "@/lib/chain";
 
@@ -211,6 +212,8 @@ export default function SponsorPage() {
           </>
         )}
       </Card>
+
+      <SponsorPerks eventPk={eventPk} ev={ev} />
 
       <Card title="Who could RSVP">
         <p>

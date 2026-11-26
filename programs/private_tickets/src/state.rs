@@ -99,3 +99,35 @@ pub struct Marker {
     pub nullifier: [u8; 32],
     pub created_at: i64,
 }
+
+/// A sponsor's perk for the people who checked in to an event: `amount` tokens (e.g. devnet USDC)
+/// per claim, paid from a vault the perk owns. PDA: ["perk", perk_id].
+#[account]
+#[derive(InitSpace)]
+pub struct Perk {
+    pub sponsor: Pubkey,
+    pub event: Pubkey,
+    pub perk_id: [u8; 16],
+    #[max_len(64)]
+    pub title: String,
+    pub mint: Pubkey,
+    /// The perk PDA's associated token account for `mint`.
+    pub vault: Pubkey,
+    /// Base units per claim (USDC has 6 decimals: 100_000 = 0.10 USDC).
+    pub amount: u64,
+    pub max_claims: u32,
+    pub claims: u32,
+    pub expires_at: i64,
+    pub bump: u8,
+}
+
+/// One claim per ticket. PDA: ["perk_claim", perk, nullifier]. Existing means claimed; the fields
+/// let a sponsor recount claims with getProgramAccounts.
+#[account]
+#[derive(InitSpace)]
+pub struct PerkClaim {
+    pub perk: Pubkey,
+    pub nullifier: [u8; 32],
+    pub recipient: Pubkey,
+    pub created_at: i64,
+}
