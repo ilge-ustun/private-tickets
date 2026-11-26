@@ -1,37 +1,42 @@
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
+import { Archivo, Inter, JetBrains_Mono } from "next/font/google";
 import { PROGRAM_ID } from "@ptix/protocol";
+import { MainNav, TicketGlyph } from "@/components/nav";
 import "./globals.css";
 
+// Self-hosted by next/font at build time (no request to Google from the browser; the CSP stays 'self').
+const display = Archivo({ subsets: ["latin"], axes: ["wdth"], variable: "--font-display", display: "swap" });
+const body = Inter({ subsets: ["latin"], variable: "--font-body", display: "swap" });
+const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono", display: "swap" });
+
 export const metadata: Metadata = {
-  title: "Private Tickets",
+  title: "Private Tickets on Solana",
   description: "Anonymous event tickets for community members, verified on Solana.",
 };
-export const viewport: Viewport = { width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#0f0e13" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const program = PROGRAM_ID.toBase58();
   return (
-    <html lang="en">
+    <html lang="en" className={`${display.variable} ${body.variable} ${mono.variable}`}>
       <body>
         <header className="top">
-          <Link href="/" className="brand">
-            🎟 Private Tickets
+          <Link href="/" className="brand" aria-label="Private Tickets on Solana, home">
+            <TicketGlyph />
+            <span className="brand-name">Private Tickets</span>
+            <span className="brand-chain">on Solana</span>
           </Link>
-          <nav>
-            <Link href="/join">Join</Link>
-            <Link href="/issuer">Issuer</Link>
-            <Link href="/host">Host</Link>
-            <Link href="/sponsor">Sponsor</Link>
-          </nav>
+          <MainNav />
         </header>
         <main>{children}</main>
         <footer>
-          Solana devnet · program{" "}
+          <span className="built">Built on Solana</span>
+          <span>devnet · program</span>
           <a href={`https://explorer.solana.com/address/${program}?cluster=devnet`} target="_blank" rel="noreferrer">
             {program.slice(0, 4)}…{program.slice(-4)}
-          </a>{" "}
-          · proofs are built in your browser
+          </a>
+          <span>· proofs are built in your browser</span>
         </footer>
       </body>
     </html>

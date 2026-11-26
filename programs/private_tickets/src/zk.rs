@@ -27,7 +27,7 @@ pub const NR_PUBLIC_INPUTS: usize = 4;
 
 pub const DOMAIN_SCOPE: &[u8] = b"ptix:scope:v1";
 pub const DOMAIN_RSVP: &[u8] = b"ptix:rsvp:v1";
-pub const DOMAIN_CHECKIN: &[u8] = b"ptix:checkin:v1";
+pub const DOMAIN_CHECKIN: &[u8] = b"ptix:checkin:v2";
 pub const DOMAIN_PERK: &[u8] = b"ptix:perk:v1";
 pub const DOMAIN_PERK_SCOPE: &[u8] = b"ptix:perk-scope:v1";
 
@@ -54,9 +54,11 @@ pub fn msg_rsvp_raw() -> [u8; 32] {
     keccak(&[DOMAIN_RSVP])
 }
 
-/// Check-in message: keccak("ptix:checkin:v1" ‖ door signature).
-pub fn msg_checkin_raw(door_sig: &[u8; 64]) -> [u8; 32] {
-    keccak(&[DOMAIN_CHECKIN, door_sig])
+/// Check-in message: keccak("ptix:checkin:v2" ‖ the time the guest made the proof, i64 LE).
+/// The program accepts it only while that time is fresh, so an old ticket QR (a screenshot)
+/// stops working.
+pub fn msg_checkin_raw(guest_time: i64) -> [u8; 32] {
+    keccak(&[DOMAIN_CHECKIN, &guest_time.to_le_bytes()])
 }
 
 /// Perk message: keccak("ptix:perk:v1" ‖ perk ‖ recipient). Binds the recipient wallet.
@@ -190,7 +192,7 @@ mod tests {
         let v = v();
         let root = hex::<32>(v["proof"]["merkleTreeRoot"].as_str().unwrap());
         let nullifier = hex::<32>(v["proof"]["nullifier"].as_str().unwrap());
-        let inputs = public_inputs(&root, &nullifier, &msg_checkin_raw(&[1u8; 64]), &scope_raw(&event(&v)));
+        let inputs = public_inputs(&root, &nullifier, &msg_checkin_raw(1_800_000_000), &scope_raw(&event(&v)));
         assert!(verify_semaphore_proof(&proof_bytes(&v), &inputs).is_err());
     }
 

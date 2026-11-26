@@ -10,7 +10,7 @@ use crate::{
 };
 
 /// Anyone may pay (normally the relayer). The transaction must be
-/// `[…, Ed25519 verification of the door code, check_in]`.
+/// `[…, Ed25519 verification of the door's signature on this ticket, check_in]`.
 #[derive(Accounts)]
 #[instruction(proof: [u8; 256], root: [u8; 32], nullifier: [u8; 32])]
 pub struct CheckIn<'info> {
@@ -47,14 +47,15 @@ pub fn handle_check_in(
     proof: [u8; 256],
     root: [u8; 32],
     nullifier: [u8; 32],
+    guest_time: i64,
 ) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let event_key = ctx.accounts.event.key();
     let event = &mut ctx.accounts.event;
     require!(event.door_key != Pubkey::default(), ErrorCode::DoorKeyNotSet);
 
-    // The instruction right before this one must be the Ed25519 check of the door code.
-    // If it's there, the runtime has already verified its signature (or the transaction failed).
+    // The instruction right before this one must be the Ed25519 check of the door's signature.
+    // If it's there, the runtime has already verified the signature (or the transaction failed).
     let ixs = ctx.accounts.instructions.to_account_info();
     let current = load_current_index_checked(&ixs)? as usize;
     require!(current > 0, ErrorCode::MissingDoorSignature);
@@ -63,27 +64,29 @@ pub fn handle_check_in(
         prev.program_id == solana_sdk_ids::ed25519_program::ID,
         ErrorCode::MissingDoorSignature
     );
-    let code = door::parse_ed25519_door_ix(&prev.data)?;
-    require!(code.signer == event.door_key, ErrorCode::WrongDoorKey);
-    require!(code.event == event_key, ErrorCode::WrongDoorEvent);
+    let scan = door::parse_ed25519_door_ix(&prev.data)?;
+    require!(scan.signer == event.door_key, ErrorCode::WrongDoorKey);
+    require!(scan.event == event_key, ErrorCode::WrongDoorEvent);
+    require!(scan.nullifier == nullifier, ErrorCode::WrongDoorTicket);
 
-    // Fresh: at most window + skew old, at most skew in the future (the door's clock may drift).
-    let age = now.saturating_sub(code.unix_time);
+    // The door signs when it scans, so its time is "now", give or take clock drift.
+    let door_age = now.saturating_sub(scan.unix_time);
     require!(
-        age <= event.window_secs as i64 + DOOR_CLOCK_SKEW_SECS && -age <= DOOR_CLOCK_SKEW_SECS,
+        door_age <= DOOR_CLOCK_SKEW_SECS && -door_age <= DOOR_CLOCK_SKEW_SECS,
         ErrorCode::DoorCodeExpired
+    );
+    // The guest's ticket code lives `window_secs` (plus drift), so a screenshot goes stale.
+    let guest_age = now.saturating_sub(guest_time);
+    require!(
+        guest_age <= event.window_secs as i64 + DOOR_CLOCK_SKEW_SECS && -guest_age <= DOOR_CLOCK_SKEW_SECS,
+        ErrorCode::GuestCodeExpired
     );
 
     ctx.accounts.group.load()?.check_root(&root, now)?;
 
-    // Same scope as the RSVP (so the same nullifier); the message binds this door signature,
-    // so the proof was made after seeing this QR and can't be reused for another one.
-    let inputs = zk::public_inputs(
-        &root,
-        &nullifier,
-        &zk::msg_checkin_raw(&code.signature),
-        &zk::scope_raw(&event_key),
-    );
+    // Same scope as the RSVP (so the same nullifier: the ticket); the message is the time the
+    // guest made the proof, checked for freshness above.
+    let inputs = zk::public_inputs(&root, &nullifier, &zk::msg_checkin_raw(guest_time), &zk::scope_raw(&event_key));
     zk::verify_semaphore_proof(&proof, &inputs)?;
 
     let marker = &mut ctx.accounts.checkin_marker;

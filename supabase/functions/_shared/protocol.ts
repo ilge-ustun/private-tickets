@@ -70,10 +70,10 @@ export const TREE_DEPTH = 10;
 export const DOMAIN = {
   scope: "ptix:scope:v1",
   rsvp: "ptix:rsvp:v1",
-  checkin: "ptix:checkin:v1",
+  checkin: "ptix:checkin:v2",
   perk: "ptix:perk:v1",
   perkScope: "ptix:perk-scope:v1",
-  door: "ptix:door:v1",
+  door: "ptix:door:v2",
 } as const;
 
 // ---------- bytes <-> bigint ----------
@@ -143,10 +143,11 @@ export function msgRsvpRaw(): bigint {
   return keccakBig(utf8ToBytes(DOMAIN.rsvp));
 }
 
-/** Check-in message: keccak("ptix:checkin:v1" ‖ door signature (64 bytes)). */
-export function msgCheckinRaw(doorSig: Uint8Array): bigint {
-  need(doorSig, 64, "door signature");
-  return keccakBig(utf8ToBytes(DOMAIN.checkin), doorSig);
+/** Check-in message: keccak("ptix:checkin:v2" ‖ the time the guest made the proof, i64 LE). */
+export function msgCheckinRaw(guestTime: bigint): bigint {
+  const t = new Uint8Array(8);
+  new DataView(t.buffer).setBigInt64(0, guestTime, true);
+  return keccakBig(utf8ToBytes(DOMAIN.checkin), t);
 }
 
 /** Perk claim message: keccak("ptix:perk:v1" ‖ perk ‖ recipient). Binds the recipient. */
@@ -162,12 +163,13 @@ export function perkScopeRaw(perk: Uint8Array): bigint {
   return keccakBig(utf8ToBytes(DOMAIN.perkScope), perk);
 }
 
-/** Bytes the door device signs: "ptix:door:v1" ‖ event (32) ‖ unix time (i64 little-endian) = 52 bytes. */
-export function doorMessage(event: Uint8Array, unixTime: bigint): Uint8Array {
+/** What the door signs when it scans a ticket: "ptix:door:v2" ‖ event ‖ nullifier ‖ unix time (i64 LE) = 84 bytes. */
+export function doorMessage(event: Uint8Array, nullifier: Uint8Array, unixTime: bigint): Uint8Array {
   need(event, 32, "event");
+  need(nullifier, 32, "nullifier");
   const ts = new Uint8Array(8);
   new DataView(ts.buffer).setBigInt64(0, unixTime, true);
-  return concatBytes(utf8ToBytes(DOMAIN.door), event, ts);
+  return concatBytes(utf8ToBytes(DOMAIN.door), event, nullifier, ts);
 }
 
 // ---------- proof / public inputs encoding ----------
@@ -539,13 +541,13 @@ export function rsvpInstruction(a: {
 /** How far the door's clock may differ from the chain's (DOOR_CLOCK_SKEW_SECS in the program). */
 export const DOOR_CLOCK_SKEW_SECS = 60;
 
-/** What a door QR carries: the time it signed and its Ed25519 signature over doorMessage(event, time). */
+/** The door's signature on a scanned ticket: the time it signed and its Ed25519 signature over doorMessage(event, nullifier, time). */
 export interface DoorCode {
   unixTime: bigint;
   sig: Uint8Array;
 }
 
-/** Door code for a URL fragment: base64url(unix time (i64 LE) ‖ signature (64)) = 96 characters. */
+/** Door scan for the relay body: base64url(unix time (i64 LE) ‖ signature (64)) = 96 characters. */
 export function encodeDoorCode(c: DoorCode): string {
   need(c.sig, 64, "door signature");
   return toB64url(concatBytes(i64le(c.unixTime), c.sig));
@@ -557,27 +559,70 @@ export function decodeDoorCode(s: string): DoorCode {
   return { unixTime: new DataView(b.buffer, b.byteOffset).getBigInt64(0, true), sig: b.slice(8) };
 }
 
-/** The program's freshness rule: at most window + skew old, at most skew in the future. */
-export function isDoorCodeFresh(unixTime: bigint, nowSec: number, windowSecs: number): boolean {
+/** The program's rule for the door's signing time: within the clock skew of now, either way. */
+export function isDoorScanFresh(unixTime: bigint, nowSec: number): boolean {
   const age = nowSec - Number(unixTime);
+  return Math.abs(age) <= DOOR_CLOCK_SKEW_SECS;
+}
+
+/** The program's rule for a guest's ticket code: at most window + skew old, at most skew in the future. */
+export function isGuestCodeFresh(guestTime: bigint, nowSec: number, windowSecs: number): boolean {
+  const age = nowSec - Number(guestTime);
   return age <= windowSecs + DOOR_CLOCK_SKEW_SECS && -age <= DOOR_CLOCK_SKEW_SECS;
 }
 
 /**
- * Solana's Ed25519 verification instruction for a door code, in the one layout `check_in`
- * accepts (programs/private_tickets/src/door.rs): one signature, public key at 16, signature
- * at 48, the 52-byte door message at 112, everything inside this instruction.
+ * Solana's Ed25519 verification instruction for the door's signature on a ticket, in the one
+ * layout `check_in` accepts (programs/private_tickets/src/door.rs): one signature, public key at
+ * 16, signature at 48, the 84-byte door message at 112, everything inside this instruction.
  */
-export function doorSignatureInstruction(a: { doorKey: PublicKey; event: PublicKey; code: DoorCode }): TransactionInstruction {
+export function doorSignatureInstruction(a: { doorKey: PublicKey; event: PublicKey; nullifier: Uint8Array; code: DoorCode }): TransactionInstruction {
   need(a.code.sig, 64, "door signature");
   return Ed25519Program.createInstructionWithPublicKey({
     publicKey: a.doorKey.toBytes(),
-    message: doorMessage(a.event.toBytes(), a.code.unixTime),
+    message: doorMessage(a.event.toBytes(), a.nullifier, a.code.unixTime),
     signature: a.code.sig,
   });
 }
 
-/** The `check_in` instruction: data = disc ‖ proof (256) ‖ root (32) ‖ nullifier (32). */
+// ---------- the guest's ticket QR ----------
+// The guest's phone shows: magic "P" (0x50) ‖ version 1 ‖ event (32) ‖ guest time (i64 LE) ‖
+// root (32) ‖ nullifier (32) ‖ proof (256) = 362 bytes, as a binary QR (and as base64url text
+// for "paste the code"). It names no person and no wallet.
+
+export const TICKET_CODE_LEN = 2 + 32 + 8 + 32 + 32 + 256;
+
+export interface TicketCode {
+  event: Uint8Array;
+  guestTime: bigint;
+  root: Uint8Array;
+  nullifier: Uint8Array;
+  proof: Uint8Array;
+}
+
+export function encodeTicketCode(t: TicketCode): Uint8Array {
+  need(t.event, 32, "event");
+  need(t.root, 32, "root");
+  need(t.nullifier, 32, "nullifier");
+  need(t.proof, 256, "proof");
+  return concatBytes(Uint8Array.of(0x50, 1), t.event, i64le(t.guestTime), t.root, t.nullifier, t.proof);
+}
+
+export function decodeTicketCode(b: Uint8Array): TicketCode {
+  if (b.length !== TICKET_CODE_LEN || b[0] !== 0x50 || b[1] !== 1) throw new Error("not a Private Tickets ticket code");
+  return {
+    event: b.slice(2, 34),
+    guestTime: new DataView(b.buffer, b.byteOffset + 34, 8).getBigInt64(0, true),
+    root: b.slice(42, 74),
+    nullifier: b.slice(74, 106),
+    proof: b.slice(106, 362),
+  };
+}
+
+export const ticketCodeToText = (b: Uint8Array) => toB64url(b);
+export const ticketCodeFromText = (s: string) => fromB64url(s.trim());
+
+/** The `check_in` instruction: data = disc ‖ proof (256) ‖ root (32) ‖ nullifier (32) ‖ guest time (i64 LE). */
 export function checkInInstruction(a: {
   payer: PublicKey;
   group: PublicKey;
@@ -585,6 +630,7 @@ export function checkInInstruction(a: {
   proof: Uint8Array;
   root: Uint8Array;
   nullifier: Uint8Array;
+  guestTime: bigint;
   programId?: PublicKey;
 }): TransactionInstruction {
   need(a.proof, 256, "proof");
@@ -602,7 +648,7 @@ export function checkInInstruction(a: {
       { pubkey: SYSVAR_INSTRUCTIONS_PUBKEY, isSigner: false, isWritable: false },
       { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
     ],
-    data: ixData(DISC.ix.checkIn, a.proof, a.root, a.nullifier),
+    data: ixData(DISC.ix.checkIn, a.proof, a.root, a.nullifier, i64le(a.guestTime)),
   });
 }
 

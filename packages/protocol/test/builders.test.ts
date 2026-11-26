@@ -13,7 +13,13 @@ import {
   doorMessage,
   doorSignatureInstruction,
   encodeDoorCode,
-  isDoorCodeFresh,
+  decodeTicketCode,
+  encodeTicketCode,
+  isDoorScanFresh,
+  isGuestCodeFresh,
+  TICKET_CODE_LEN,
+  ticketCodeFromText,
+  ticketCodeToText,
   KIND_CHECKIN,
   KIND_RSVP,
   markerPda,
@@ -100,11 +106,14 @@ test("invite links round-trip and reject the wrong length", () => {
   assert.throws(() => decodeInvite(s.slice(0, -4)));
 });
 
-test("check_in matches Anchor's encoding and the IDL's fixed accounts", () => {
+test("check_in matches Anchor's encoding and the IDL's fixed accounts", async () => {
+  const { BN } = await import("@anchor-lang/core");
   const payer = pk(), group = pk(), event = pk();
   const proof = bytes(256, 3), root = bytes(32, 4), nullifier = bytes(32, 5);
-  const ix = checkInInstruction({ payer, group, event, proof, root, nullifier });
-  assert.deepEqual(arr(ix.data), arr(coder.encode("check_in", { proof: arr(proof), root: arr(root), nullifier: arr(nullifier) })));
+  const guestTime = 1_800_000_123n;
+  const ix = checkInInstruction({ payer, group, event, proof, root, nullifier, guestTime });
+  const expected = coder.encode("check_in", { proof: arr(proof), root: arr(root), nullifier: arr(nullifier), guest_time: new BN(1_800_000_123) });
+  assert.deepEqual(arr(ix.data), arr(expected));
   sameAccounts("check_in", ix.keys);
   assert.ok(ix.keys[3].pubkey.equals(markerPda(event, KIND_RSVP, nullifier)), "rsvp_marker");
   assert.ok(ix.keys[4].pubkey.equals(markerPda(event, KIND_CHECKIN, nullifier)), "checkin_marker");
@@ -113,23 +122,26 @@ test("check_in matches Anchor's encoding and the IDL's fixed accounts", () => {
   assert.ok(ix.keys[5].pubkey.equals(SYSVAR_INSTRUCTIONS_PUBKEY));
 });
 
-test("door Ed25519 instruction has the one layout check_in accepts", () => {
+test("the door's Ed25519 instruction has the one layout check_in accepts", () => {
   const seed = bytes(32, 0xd0);
   const doorKey = new PublicKey(ed25519.getPublicKey(seed));
   const event = pk();
+  const nullifier = bytes(32, 0x77);
   const unixTime = 1_800_000_000n;
-  const sig = ed25519.sign(doorMessage(event.toBytes(), unixTime), seed);
-  const ix = doorSignatureInstruction({ doorKey, event, code: { unixTime, sig } });
-  // Same 16-byte header as door.rs EXPECTED_HEADER: 1 signature, offsets 48/16/112, 52-byte message.
-  assert.deepEqual(arr(ix.data.subarray(0, 16)), [1, 0, 48, 0, 255, 255, 16, 0, 255, 255, 112, 0, 52, 0, 255, 255]);
-  assert.equal(ix.data.length, 164);
+  const msg = doorMessage(event.toBytes(), nullifier, unixTime);
+  assert.equal(msg.length, 84);
+  const sig = ed25519.sign(msg, seed);
+  const ix = doorSignatureInstruction({ doorKey, event, nullifier, code: { unixTime, sig } });
+  // Same 16-byte header as door.rs EXPECTED_HEADER: 1 signature, offsets 48/16/112, 84-byte message.
+  assert.deepEqual(arr(ix.data.subarray(0, 16)), [1, 0, 48, 0, 255, 255, 16, 0, 255, 255, 112, 0, 84, 0, 255, 255]);
+  assert.equal(ix.data.length, 196);
   assert.deepEqual(arr(ix.data.subarray(16, 48)), arr(doorKey.toBytes()));
   assert.deepEqual(arr(ix.data.subarray(48, 112)), arr(sig));
-  assert.deepEqual(arr(ix.data.subarray(112)), arr(doorMessage(event.toBytes(), unixTime)));
+  assert.deepEqual(arr(ix.data.subarray(112)), arr(msg));
   assert.equal(ix.keys.length, 0);
 });
 
-test("door codes round-trip and the freshness rule matches the program", () => {
+test("door scans and ticket codes round-trip; freshness rules match the program", () => {
   const code = { unixTime: 1_800_000_000n, sig: bytes(64, 9) };
   const s = encodeDoorCode(code);
   assert.equal(s.length, 96);
@@ -138,9 +150,25 @@ test("door codes round-trip and the freshness rule matches the program", () => {
   assert.equal(back.unixTime, code.unixTime);
   assert.deepEqual(arr(back.sig), arr(code.sig));
   assert.throws(() => decodeDoorCode(s.slice(0, 40)));
-  const t = 1_800_000_000;
-  assert.ok(isDoorCodeFresh(BigInt(t), t + 30 + 60, 30), "last second of the window");
-  assert.ok(!isDoorCodeFresh(BigInt(t), t + 30 + 61, 30), "too old");
-  assert.ok(isDoorCodeFresh(BigInt(t), t - 60, 30), "door clock 60 s ahead");
-  assert.ok(!isDoorCodeFresh(BigInt(t), t - 61, 30), "from the future");
+
+  const t = { event: bytes(32, 1), guestTime: 1_800_000_000n, root: bytes(32, 2), nullifier: bytes(32, 3), proof: bytes(256, 4) };
+  const bin = encodeTicketCode(t);
+  assert.equal(bin.length, TICKET_CODE_LEN);
+  assert.equal(TICKET_CODE_LEN, 362);
+  const text = ticketCodeToText(bin);
+  const back2 = decodeTicketCode(ticketCodeFromText(text));
+  assert.equal(back2.guestTime, t.guestTime);
+  for (const k of ["event", "root", "nullifier", "proof"] as const) assert.deepEqual(arr(back2[k]), arr(t[k]), k);
+  assert.throws(() => decodeTicketCode(bin.slice(1)), /not a Private Tickets ticket code/);
+  const wrongMagic = bin.slice();
+  wrongMagic[0] = 0x51;
+  assert.throws(() => decodeTicketCode(wrongMagic));
+
+  const now = 1_800_000_000;
+  assert.ok(isGuestCodeFresh(BigInt(now), now + 30 + 60, 30), "last second of the guest window");
+  assert.ok(!isGuestCodeFresh(BigInt(now), now + 30 + 61, 30), "guest code too old");
+  assert.ok(isGuestCodeFresh(BigInt(now), now - 60, 30), "guest clock 60 s ahead");
+  assert.ok(!isGuestCodeFresh(BigInt(now), now - 61, 30), "guest code from the future");
+  assert.ok(isDoorScanFresh(BigInt(now), now + 60) && isDoorScanFresh(BigInt(now), now - 60), "door skew");
+  assert.ok(!isDoorScanFresh(BigInt(now), now + 61) && !isDoorScanFresh(BigInt(now), now - 61), "door too far off");
 });

@@ -1,46 +1,53 @@
 "use client";
-// Opened from the door's QR. The door code arrives in the URL fragment (#d=…), which browsers never
-// send to a server. This page checks it, builds a check-in proof bound to that code, and sends it
-// through the relayer. It starts by itself: scanning the code is the attendee's "check me in".
+// "Show at the door": every few seconds this browser builds a fresh proof, "I hold a ticket for
+// this event, made at this time", and shows it as a QR. The door scans it, signs it with its own
+// key and checks the ticket in on Solana; this page sees that and turns into "You're in".
+// The QR names no person and no wallet. A screenshot stops working after window + 60 s.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { ed25519 } from "@noble/curves/ed25519.js";
+import QRCode from "qrcode";
 import { PublicKey } from "@solana/web3.js";
 import type { Identity } from "@semaphore-protocol/identity";
 import {
   bigIntToBytes32,
-  decodeDoorCode,
-  doorMessage,
+  encodeTicketCode,
+  fromHex,
+  KIND_CHECKIN,
+  KIND_RSVP,
+  markerPda,
   msgCheckinRaw,
   scopeRaw,
+  ticketCodeToText,
   toHex,
-  type DoorCode,
   type EventAccount,
   type GroupAccount,
 } from "@ptix/protocol";
-import { Card, errMsg, Status, type StatusT } from "@/components/ui";
-import { explorerTx } from "@/lib/config";
-import { fetchEvent, fetchGroup, perksByEvent } from "@/lib/chain";
+import { CopyButton, errMsg, short, Status, type StatusT } from "@/components/ui";
+import { connection, fetchEvent, fetchGroup, perksByEvent } from "@/lib/chain";
 import { loadIdentity, readValue, writeValue } from "@/lib/local";
 import { preloadArtifacts, proveMembership } from "@/lib/prove";
-import { callFunction } from "@/lib/supabase";
+import { saveTicketId } from "@/lib/ticket";
 
-export default function CheckInPage() {
+/** A new code every `refresh` seconds: half the event's window, between 10 and 20 s. */
+const refreshFor = (windowSecs: number) => Math.max(10, Math.min(20, Math.floor(windowSecs / 2)));
+
+type Done = "in" | "used" | "norsvp";
+
+export default function ShowTicketPage() {
   const params = useParams<{ id: string }>();
   const [eventPk, setEventPk] = useState<PublicKey | null>(null);
   const [ev, setEv] = useState<EventAccount | null>(null);
   const [group, setGroup] = useState<GroupAccount | null>(null);
   const [identity, setIdentity] = useState<Identity | null>(null);
-  const [code, setCode] = useState<{ raw: string; parsed: DoorCode } | null>(null);
-  const [codeError, setCodeError] = useState("");
-  // `now`: this page just checked the ticket in. Otherwise the ticket was checked in before (this
-  // browser remembers it, or the relayer says so), and the page must not look like a new entry.
-  const [done, setDone] = useState<{ sig: string; secs?: string; now: boolean } | null>(null);
+  const [offset, setOffset] = useState<number | null>(null); // chain time − this device's time, seconds
+  const [code, setCode] = useState<{ img: string; text: string; at: number; nullifier: string } | null>(null);
+  const [done, setDone] = useState<Done | null>(null);
+  const [perkCount, setPerkCount] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
   const [loadError, setLoadError] = useState("");
   const [status, setStatus] = useState<StatusT>(null);
-  const [perkCount, setPerkCount] = useState(0);
-  const started = useRef(false);
+  const first = useRef(true);
 
   useEffect(() => {
     let pk: PublicKey;
@@ -51,23 +58,6 @@ export default function CheckInPage() {
     }
     setEventPk(pk);
     setIdentity(loadIdentity());
-    const saved = readValue(`ptix:checkin:${pk.toBase58()}`);
-    if (saved) setDone({ sig: saved, now: false });
-    // A re-scan with this page already open may only change the fragment (no reload).
-    const readCode = () => {
-      const m = window.location.hash.match(/[#&]d=([A-Za-z0-9_-]+)/);
-      if (!m) return;
-      try {
-        setCode({ raw: m[1], parsed: decodeDoorCode(m[1]) });
-        setCodeError("");
-      } catch {
-        setCodeError("This QR code is damaged. Scan the door's code again.");
-      }
-      setStatus(null);
-      started.current = false;
-    };
-    readCode();
-    window.addEventListener("hashchange", readCode);
     preloadArtifacts();
     perksByEvent(pk).then((l) => setPerkCount(l.length), () => {});
     (async () => {
@@ -75,130 +65,181 @@ export default function CheckInPage() {
       setEv(e);
       setGroup(await fetchGroup(e.group));
     })().catch((e) => setLoadError(errMsg(e)));
-    return () => window.removeEventListener("hashchange", readCode);
+    (async () => {
+      const c = connection();
+      const blockTime = await c.getBlockTime(await c.getSlot("confirmed"));
+      setOffset(blockTime ? blockTime - Date.now() / 1000 : 0);
+    })().catch(() => setOffset(0));
   }, [params.id]);
 
   const commitmentHex = identity ? toHex(bigIntToBytes32(identity.commitment)) : "";
   const isMember = !!group && !!identity && group.commitments.some((c) => toHex(c) === commitmentHex);
-  const fromThisDoor =
-    !!ev && !!code && eventPk !== null && ed25519.verify(code.parsed.sig, doorMessage(eventPk.toBytes(), code.parsed.unixTime), ev.doorKey.toBytes());
 
-  const checkIn = useCallback(async () => {
-    if (!identity || !eventPk || !ev || !code) return;
+  // Build a fresh ticket code: a proof bound to the current (chain-synced) time.
+  const makeCode = useCallback(async () => {
+    if (!identity || !eventPk || !group || offset === null) return;
     try {
-      const g = await fetchGroup(ev.group);
-      const fields = await proveMembership(identity, g, msgCheckinRaw(code.parsed.sig), scopeRaw(eventPk.toBytes()), (stage) =>
-        setStatus({ kind: "busy", text: stage === "download" ? "Downloading the proving files…" : "Building your check-in proof…" }),
-      );
-      setStatus({ kind: "busy", text: `Proof built in ${fields.secs} s. Checking you in…` });
-      const { secs, ...proof } = fields;
-      const res = await callFunction("relay", { action: "checkin", event: eventPk.toBase58(), ...proof, door: code.raw });
-      if (res.status === 200 && res.sig) {
-        writeValue(`ptix:checkin:${eventPk.toBase58()}`, res.sig);
-        setDone({ sig: res.sig, secs, now: true });
-        setStatus(null);
-        window.history.replaceState(null, "", window.location.pathname); // the code is spent
-      } else if (res.status === 409 && /already checked in/.test(res.error ?? "")) {
-        writeValue(`ptix:checkin:${eventPk.toBase58()}`, "already");
-        setDone({ sig: "already", now: false });
-        setStatus(null);
-      } else {
-        const text = [res.error ?? `relay failed (${res.status})`, res.reason].filter(Boolean).join(": ");
-        setStatus({ kind: "error", text: /no RSVP/.test(text) ? "This identity didn't RSVP to this event, so there's no ticket to check in." : text });
+      const guestTime = BigInt(Math.floor(Date.now() / 1000 + offset));
+      const f = await proveMembership(identity, group, msgCheckinRaw(guestTime), scopeRaw(eventPk.toBytes()), (stage) => {
+        if (first.current) setStatus({ kind: "busy", text: stage === "download" ? "Downloading the proving files…" : "Building your ticket code…" });
+      });
+      if (first.current) {
+        first.current = false;
+        saveTicketId(eventPk, f.nullifier);
+        const c = connection();
+        const nul = fromHex(f.nullifier);
+        if (!(await c.getAccountInfo(markerPda(eventPk, KIND_RSVP, nul)))) return setDone("norsvp");
+        if (await c.getAccountInfo(markerPda(eventPk, KIND_CHECKIN, nul))) {
+          return setDone(readValue(`ptix:checkin:${eventPk.toBase58()}`) ? "in" : "used");
+        }
       }
+      const bytes = encodeTicketCode({
+        event: eventPk.toBytes(),
+        guestTime,
+        root: fromHex(f.root),
+        nullifier: fromHex(f.nullifier),
+        proof: fromHex(f.proof),
+      });
+      const img = await QRCode.toDataURL([{ data: new Uint8ClampedArray(bytes), mode: "byte" }], {
+        errorCorrectionLevel: "L",
+        margin: 2,
+        width: 720,
+      });
+      setCode({ img, text: ticketCodeToText(bytes), at: Date.now(), nullifier: f.nullifier });
+      setStatus(null);
     } catch (e) {
       setStatus({ kind: "error", text: errMsg(e) });
     }
-  }, [identity, eventPk, ev, code]);
+  }, [identity, eventPk, group, offset]);
 
-  const ready = !done && !!code && isMember && fromThisDoor;
+  const refresh = ev ? refreshFor(ev.windowSecs) : 15;
+  const ready = isMember && offset !== null && !done;
   useEffect(() => {
-    if (ready && !started.current) {
-      started.current = true;
-      checkIn();
-    }
-  }, [ready, checkIn]);
+    if (!ready) return;
+    makeCode();
+    const t = setInterval(makeCode, refresh * 1000);
+    return () => clearInterval(t);
+  }, [ready, makeCode, refresh]);
+
+  // Watch for the door's check-in of this ticket.
+  useEffect(() => {
+    if (!eventPk || !code || done) return;
+    const marker = markerPda(eventPk, KIND_CHECKIN, fromHex(code.nullifier));
+    const t = setInterval(async () => {
+      if (await connection().getAccountInfo(marker).catch(() => null)) {
+        writeValue(`ptix:checkin:${eventPk.toBase58()}`, "door");
+        setDone("in");
+      }
+    }, 3000);
+    return () => clearInterval(t);
+  }, [eventPk, code, done]);
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
 
   if (loadError) return <p className="status error">{loadError}</p>;
   if (!ev || !group || !eventPk) return <p className="muted">Loading the event from devnet…</p>;
-
   const title = ev.title || "Untitled event";
-  let body;
-  const explorerLink =
-    done && done.sig !== "already" ? (
-      <a href={explorerTx(done.sig)} target="_blank" rel="noreferrer">
-        Your check-in on Explorer
-      </a>
-    ) : null;
-  if (done?.now) {
-    body = (
-      <div className="checked-in">
-        <p className="big-check" aria-hidden>
-          ✓
-        </p>
-        <p className="big-number">You&apos;re in</p>
-        <p>
-          {done.secs && <>Your proof took {done.secs} s; the relayer paid the fee. </>}
-          {explorerLink}
-        </p>
+  const serial = code ? short(code.nullifier, 6) : null;
+
+  if (done === "in") {
+    return (
+      <div className="result result-in">
+        <div className="result-mark" aria-hidden="true">
+          <svg width="60" height="46" viewBox="0 0 66 50" fill="none">
+            <path d="M5 27 23 44 61 6" stroke="currentColor" strokeWidth="8" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </div>
+        <h1 className="result-title">You&apos;re in</h1>
+        <p>The door checked your ticket in on Solana. Enjoy {title}.</p>
+        {serial && <span className="result-chip">№ {serial}</span>}
         {perkCount > 0 && (
-          <p>
-            <Link href={`/e/${eventPk.toBase58()}`}>A sponsor perk is waiting for you →</Link>
-          </p>
+          <Link href={`/e/${eventPk.toBase58()}`} className="perk-teaser">
+            <span>
+              <small>A sponsor perk is waiting</small>
+              <b>Claim it anonymously</b>
+            </span>
+            <span aria-hidden="true">→</span>
+          </Link>
         )}
       </div>
     );
-  } else if (done) {
-    body = (
-      <div className="checked-in already-in">
-        <p className="big-number">Already checked in</p>
+  }
+  if (done === "used") {
+    return (
+      <div className="result result-used">
+        <div className="result-mark" aria-hidden="true">
+          <svg width="50" height="50" viewBox="0 0 56 56" fill="none">
+            <path d="M8 8l40 40M48 8 8 48" stroke="currentColor" strokeWidth="8" strokeLinecap="round" />
+          </svg>
+        </div>
+        <h1 className="result-title">Already used</h1>
         <p>This ticket was checked in earlier and can&apos;t be used to enter again.</p>
-        {explorerLink && <p>{explorerLink}</p>}
       </div>
     );
-  } else if (codeError) {
-    body = <p className="status error">{codeError}</p>;
-  } else if (!code) {
-    body = <p>Scan the QR code on the door screen to check in.</p>;
+  }
+
+  let body;
+  if (done === "norsvp") {
+    body = (
+      <p className="status error">
+        This identity didn&apos;t RSVP to this event, so there&apos;s no ticket to show.{" "}
+        <Link href={`/e/${eventPk.toBase58()}`}>Back to the event</Link>
+      </p>
+    );
   } else if (!identity) {
     body = (
       <p>
-        This browser has no identity. Open the code in the browser where you joined the group, or{" "}
+        This browser has no identity. Open this page in the browser where you joined the group, or{" "}
         <Link href="/join">import your backup</Link> here first.
       </p>
     );
   } else if (!isMember) {
     body = <p>This browser&apos;s identity isn&apos;t a member of this event&apos;s group.</p>;
-  } else if (!fromThisDoor) {
-    body = <p className="status error">This QR code isn&apos;t from this event&apos;s door.</p>;
+  } else if (!code) {
+    body = <p className="muted">Making your ticket code…</p>;
   } else {
+    const age = Math.max(0, (now - code.at) / 1000);
+    const left = Math.max(0, Math.ceil(refresh - age));
     body = (
       <>
-        <p className="muted">
-          Your browser proves you hold one of this event&apos;s tickets without saying which, bound to this door code.
+        <div className="show-qr">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={code.img} alt="Your ticket code for the door" />
+          <div className="meter">
+            <div className="meter-track">
+              <div className="meter-bar" style={{ width: `${Math.max(0, 100 - (age / refresh) * 100)}%` }} />
+            </div>
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <span>New code in {left} s</span>
+              <span className="mono">№ {serial}</span>
+            </div>
+          </div>
+        </div>
+        <p className="muted" style={{ textAlign: "center" }}>
+          Turn your screen brightness up. The code changes on its own; a screenshot stops working.
         </p>
-        {status?.kind === "error" && (
-          <button
-            type="button"
-            onClick={() => {
-              setStatus(null);
-              checkIn();
-            }}
-          >
-            Try again
-          </button>
-        )}
+        <details>
+          <summary className="muted">The door can&apos;t scan it? Show the code as text</summary>
+          <textarea aria-label="Ticket code" readOnly rows={4} value={code.text} />
+          <p>
+            <CopyButton text={code.text} label="Copy code" />
+          </p>
+        </details>
       </>
     );
   }
 
   return (
     <>
-      <h1>Check in: {title}</h1>
-      <Card title="At the door">
-        {body}
-        <Status s={status} />
-      </Card>
+      <p className="eyebrow" style={{ marginTop: 16 }}>
+        {title}
+      </p>
+      <h1>Show this at the door</h1>
+      {body}
+      <Status s={status} />
       <p className="muted">
         <Link href={`/e/${eventPk.toBase58()}`}>Back to the event</Link>
       </p>

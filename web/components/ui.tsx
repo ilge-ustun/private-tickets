@@ -46,9 +46,27 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
   );
 }
 
-export function Card({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
+/** One step of a numbered flow: done (✓), the current one, or still to come. */
+export function Step({ n, title, state, children }: { n: number; title: string; state: "done" | "current" | "todo"; children?: ReactNode }) {
   return (
-    <section className="card">
+    <section className={`card step step-${state}`} aria-current={state === "current" ? "step" : undefined}>
+      <div className="card-head">
+        <h2>
+          <span className="step-n" aria-hidden>
+            {state === "done" ? "✓" : n}
+          </span>{" "}
+          {title}
+        </h2>
+        {state === "done" && <span className="pill ok">done</span>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export function Card({ title, children, aside, className }: { title: string; children: ReactNode; aside?: ReactNode; className?: string }) {
+  return (
+    <section className={className ? `card ${className}` : "card"}>
       <div className="card-head">
         <h2>{title}</h2>
         {aside}
@@ -61,11 +79,23 @@ export function Card({ title, children, aside }: { title: string; children: Reac
 /** A devnet keypair kept in this browser, with its balance and how to fund it. */
 export function KeyCard({ title, keypair, purpose, minSol }: { title: string; keypair: Keypair | null; purpose: string; minSol: number }) {
   const [lamports, setLamports] = useState<number | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // Shows "Checking…" while it asks devnet, and says so if devnet didn't answer (e.g. rate limits).
   const refresh = useCallback(async () => {
-    if (keypair) setLamports(await connection().getBalance(keypair.publicKey));
+    if (!keypair) return;
+    setChecking(true);
+    setFailed(false);
+    try {
+      setLamports(await connection().getBalance(keypair.publicKey));
+    } catch {
+      setFailed(true);
+    } finally {
+      setChecking(false);
+    }
   }, [keypair]);
   useEffect(() => {
-    refresh().catch(() => setLamports(null));
+    refresh();
   }, [refresh]);
 
   if (!keypair) return <Card title={title}>Loading…</Card>;
@@ -75,8 +105,8 @@ export function KeyCard({ title, keypair, purpose, minSol }: { title: string; ke
     <Card
       title={title}
       aside={
-        <button type="button" className="secondary small" onClick={refresh}>
-          Refresh
+        <button type="button" className="secondary small" onClick={refresh} disabled={checking}>
+          {checking ? "Checking…" : "Refresh"}
         </button>
       }
     >
@@ -89,6 +119,7 @@ export function KeyCard({ title, keypair, purpose, minSol }: { title: string; ke
       </div>
       <p>
         Balance: <strong>{sol === null ? "…" : `${sol.toFixed(4)} SOL`}</strong>
+        {failed && <span className="muted"> · couldn&apos;t reach devnet, try again in a moment</span>}
       </p>
       {sol !== null && sol < minSol && (
         <p className="hint">

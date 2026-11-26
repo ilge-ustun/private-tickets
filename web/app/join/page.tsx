@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { PublicKey } from "@solana/web3.js";
 import { Identity } from "@semaphore-protocol/identity";
 import { bigIntToBytes32, decodeInvite, toHex, type Invite } from "@ptix/protocol";
-import { Card, CopyButton, errMsg, short, Status, type StatusT } from "@/components/ui";
+import { CopyButton, errMsg, short, Status, Step, type StatusT } from "@/components/ui";
 import { fetchGroup } from "@/lib/chain";
 import { addToList, forgetIdentity, loadIdentity, readList, saveIdentity } from "@/lib/local";
 import { callFunction, joinRequests } from "@/lib/supabase";
@@ -108,6 +108,13 @@ export default function JoinPage() {
 
   if (!ready) return <p className="muted">Loading…</p>;
 
+  // The three steps, in the order you do them.
+  const requested = memberships.length > 0;
+  const admitted = memberships.some((m) => m.state === "member");
+  const step1 = identity ? "done" : "current";
+  const step2 = !identity ? "todo" : invite || !requested ? "current" : "done";
+  const step3 = admitted ? "done" : requested ? "current" : "todo";
+
   return (
     <>
       <h1>Join a group</h1>
@@ -117,22 +124,7 @@ export default function JoinPage() {
       </p>
       <Status s={status} />
 
-      {invite && (
-        <Card title="Invite">
-          <p>
-            You&apos;re invited to group <code>{short(invite.group.toBase58(), 6)}</code>.
-          </p>
-          {identity ? (
-            <button type="button" onClick={redeem} disabled={status?.kind === "busy"}>
-              Request to join
-            </button>
-          ) : (
-            <p className="hint">Create an identity below first, then request to join.</p>
-          )}
-        </Card>
-      )}
-
-      <Card title="Your identity">
+      <Step n={1} title="Create your identity" state={step1}>
         {identity ? (
           <>
             <p>
@@ -164,51 +156,76 @@ export default function JoinPage() {
             <button type="button" onClick={create}>
               Create identity
             </button>
-            <h3>…or import a backup</h3>
-            <textarea rows={2} value={importText} onChange={(e) => setImportText(e.target.value)} placeholder="Paste an exported identity" />
-            <p>
-              <button type="button" className="secondary small" onClick={doImport} disabled={!importText.trim()}>
-                Import
-              </button>
-            </p>
+            <details className="import">
+              <summary className="muted">I already have one: import a backup</summary>
+              <textarea rows={2} value={importText} onChange={(e) => setImportText(e.target.value)} placeholder="Paste an exported identity" />
+              <p>
+                <button type="button" className="secondary small" onClick={doImport} disabled={!importText.trim()}>
+                  Import
+                </button>
+              </p>
+            </details>
           </>
         )}
-      </Card>
+      </Step>
 
-      {identity && memberships.length > 0 && (
-        <Card
-          title="Your groups"
-          aside={
-            <button type="button" className="secondary small" onClick={refreshMemberships}>
-              Refresh
+      <Step n={2} title="Request to join" state={step2}>
+        {invite ? (
+          <>
+            <p>
+              You&apos;re invited to group <code>{short(invite.group.toBase58(), 6)}</code>.
+            </p>
+            <button type="button" onClick={redeem} disabled={!identity || status?.kind === "busy"}>
+              Request to join
             </button>
-          }
-        >
-          <table>
-            <tbody>
-              {memberships.map((m) => (
-                <tr key={m.group}>
-                  <td>
-                    <code>{short(m.group, 6)}</code>
-                  </td>
-                  <td>
-                    {m.state === "member" ? (
-                      <span className="pill ok">admitted</span>
-                    ) : m.state === "pending" ? (
-                      <span className="pill">waiting for the issuer</span>
-                    ) : (
-                      <span className="pill err">group not found</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+            {!identity && <p className="muted">Create your identity first (step 1).</p>}
+          </>
+        ) : requested ? (
           <p className="muted">
-            Once you&apos;re admitted, open an event link from your group to RSVP.
+            Your request reached the issuer{memberships.length > 1 ? ` of ${memberships.length} groups` : ""}. Have another
+            invite? Open its link in this browser.
           </p>
-        </Card>
-      )}
+        ) : (
+          <p className="muted">Open the invite link your issuer sent you, in this browser.</p>
+        )}
+      </Step>
+
+      <Step n={3} title="Get admitted" state={step3}>
+        {requested ? (
+          <>
+            <table>
+              <tbody>
+                {memberships.map((m) => (
+                  <tr key={m.group}>
+                    <td>
+                      <code>{short(m.group, 6)}</code>
+                    </td>
+                    <td>
+                      {m.state === "member" ? (
+                        <span className="pill ok">admitted</span>
+                      ) : m.state === "pending" ? (
+                        <span className="pill">waiting for the issuer</span>
+                      ) : (
+                        <span className="pill err">group not found</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="row">
+              <button type="button" className="secondary small" onClick={refreshMemberships}>
+                Refresh
+              </button>
+              <span className="muted">
+                {admitted ? "You're in. Open an event link from your group to RSVP." : "The issuer admits you; check back here."}
+              </span>
+            </p>
+          </>
+        ) : (
+          <p className="muted">The issuer admits you; this page shows when you&apos;re in.</p>
+        )}
+      </Step>
     </>
   );
 }

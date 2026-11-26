@@ -113,7 +113,10 @@ export default function SponsorPage() {
 
   return (
     <>
-      <h1>Sponsor view: {ev.title || "Untitled event"}</h1>
+      <p className="eyebrow" style={{ marginTop: 16 }}>
+        Sponsor view
+      </p>
+      <h1>{ev.title || "Untitled event"}</h1>
       <p className="lead">
         Every number here is read from Solana devnet by your browser. Nothing comes from our servers, so you can check
         the counts without trusting the host, the issuer or us.
@@ -134,7 +137,7 @@ export default function SponsorPage() {
           <p className="big-number">{ev.checkinCount}</p>
           <p className="muted">Scanned at the door</p>
         </Card>
-        <Card title="Showed up">
+        <Card title="Showed up" className="stat-accent">
           <p className="big-number">{showUp}%</p>
           <p className="muted">Of those who RSVP&apos;d</p>
         </Card>

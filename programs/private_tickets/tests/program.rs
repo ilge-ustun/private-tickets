@@ -235,18 +235,19 @@ impl Env {
         self.send(&[ix], &host, &[&host]).expect("set door key");
     }
 
-    /// "ptix:door:v1" ‖ event ‖ unix time (i64 LE): what the door signs.
-    fn door_msg(&self, ev: &str, ts: i64) -> Vec<u8> {
-        let mut m = b"ptix:door:v1".to_vec();
+    /// "ptix:door:v2" ‖ event ‖ nullifier ‖ unix time (i64 LE): what the door signs when it scans.
+    fn door_msg(&self, ev: &str, nullifier: &[u8; 32], ts: i64) -> Vec<u8> {
+        let mut m = b"ptix:door:v2".to_vec();
         m.extend_from_slice(self.event_pda(ev).as_ref());
+        m.extend_from_slice(nullifier);
         m.extend_from_slice(&ts.to_le_bytes());
         m
     }
 
-    fn ix_check_in(&self, ev: &str, p: &Proof, instructions: Pubkey) -> Instruction {
+    fn ix_check_in(&self, ev: &str, p: &Proof, guest_time: i64, instructions: Pubkey) -> Instruction {
         Instruction::new_with_bytes(
             private_tickets::id(),
-            &private_tickets::instruction::CheckIn { proof: p.bytes, root: p.root, nullifier: p.nullifier }.data(),
+            &private_tickets::instruction::CheckIn { proof: p.bytes, root: p.root, nullifier: p.nullifier, guest_time }.data(),
             private_tickets::accounts::CheckIn {
                 payer: self.relayer.pubkey(),
                 group: self.group.pubkey(),
@@ -265,16 +266,26 @@ impl Env {
         self.send(ixs, &relayer, &[&relayer])
     }
 
-    /// The normal check-in transaction: [Ed25519 check of the door code, check_in].
-    fn check_in(&mut self, ev: &str, p: &Proof, door_pubkey: [u8; 32], sig: [u8; 64], msg: &[u8]) -> TxResult {
-        let ixs = [ed25519_ix(&door_pubkey, &sig, msg), self.ix_check_in(ev, p, solana_instructions_sysvar::ID)];
+    /// The normal check-in transaction: [Ed25519 check of the door's scan, check_in].
+    #[allow(clippy::too_many_arguments)]
+    fn check_in(&mut self, ev: &str, p: &Proof, guest_time: i64, door_pubkey: [u8; 32], sig: [u8; 64], msg: &[u8]) -> TxResult {
+        let ixs = [ed25519_ix(&door_pubkey, &sig, msg), self.ix_check_in(ev, p, guest_time, solana_instructions_sysvar::ID)];
         self.send_as_relayer(&ixs)
     }
 
-    /// Alice RSVPs to A and checks in with the door code signed at T0.
+    /// `who` (who RSVP'd to A) shows a ticket code made at T0; the door scans it at `scan_at`
+    /// with the fixtures' signature `scan`.
+    fn scan_in(&mut self, who: &str, proof: &str, guest_time: i64, scan: &str, scan_at: i64) -> TxResult {
+        let nullifier = self.proof(&format!("{who}_A")).nullifier;
+        let msg = self.door_msg("A", &nullifier, scan_at);
+        let (pk, sig) = (self.door::<32>("pubkey"), self.door::<64>(scan));
+        self.check_in("A", &self.proof(proof), guest_time, pk, sig, &msg)
+    }
+
+    /// Alice's ticket code from T0, scanned by the door at T0.
     fn alice_checks_in(&mut self) -> TxResult {
-        let (pk, sig, msg) = (self.door::<32>("pubkey"), self.door::<64>("sig_A_t0"), self.door_msg("A", self.door_t0()));
-        self.check_in("A", &self.proof("alice_A_checkin"), pk, sig, &msg)
+        let t0 = self.door_t0();
+        self.scan_in("alice", "alice_A_checkin", t0, "scan_alice_A_t0", t0)
     }
 
     fn event(&self, ev: &str) -> Event {
@@ -453,19 +464,20 @@ fn group_cannot_be_initialized_twice() {
     assert!(env.send(&[ix], &issuer, &[&issuer]).is_err());
 }
 
-// ---------- check-in (M4) ----------
+// ---------- check-in: the door scans the guest's ticket code ----------
 
 #[test]
 fn check_in_valid_records_marker() {
     let mut env = Env::new(10);
     env.rsvp("A", &env.proof("alice_A")).expect("RSVP");
     env.set_door("A");
-    env.set_time(env.door_t0() + 5);
+    let t0 = env.door_t0();
+    env.set_time(t0 + 5);
     let p = env.proof("alice_A_checkin");
 
     let ixs = [
-        ed25519_ix(&env.door::<32>("pubkey"), &env.door::<64>("sig_A_t0"), &env.door_msg("A", env.door_t0())),
-        env.ix_check_in("A", &p, solana_instructions_sysvar::ID),
+        ed25519_ix(&env.door::<32>("pubkey"), &env.door::<64>("scan_alice_A_t0"), &env.door_msg("A", &p.nullifier, t0)),
+        env.ix_check_in("A", &p, t0, solana_instructions_sysvar::ID),
     ];
     let msg = Message::new(&ixs, Some(&env.relayer.pubkey()));
     println!("check-in transaction: {} bytes (limit 1232)", 1 + 64 + msg.serialize().len());
@@ -485,63 +497,99 @@ fn check_in_valid_records_marker() {
 fn check_in_without_rsvp_fails() {
     let mut env = Env::new(10);
     env.set_door("A");
-    let (pk, sig, msg) = (env.door::<32>("pubkey"), env.door::<64>("sig_A_t0"), env.door_msg("A", env.door_t0()));
-    // Carol is a member with a valid proof for this door code, but never RSVP'd.
-    expect_err(env.check_in("A", &env.proof("carol_A_checkin"), pk, sig, &msg), "AccountNotInitialized");
+    let t0 = env.door_t0();
+    // Carol is a member with a valid ticket code and a genuine door scan, but never RSVP'd.
+    expect_err(env.scan_in("carol", "carol_A_checkin", t0, "scan_carol_A_t0", t0), "AccountNotInitialized");
 }
 
 #[test]
-fn second_check_in_fails_even_with_a_fresh_door_code() {
+fn second_check_in_fails_even_with_a_fresh_code_and_scan() {
     let mut env = Env::new(10);
     env.rsvp("A", &env.proof("alice_A")).expect("RSVP");
     env.set_door("A");
     env.alice_checks_in().expect("first entry");
-    let (pk, sig, msg) = (env.door::<32>("pubkey"), env.door::<64>("sig_A_t15"), env.door_msg("A", env.door_t0() + 15));
-    expect_err(env.check_in("A", &env.proof("alice_A_checkin_t15"), pk, sig, &msg), "already in use");
+    let t15 = env.door_t0() + 15;
+    env.set_time(t15);
+    expect_err(env.scan_in("alice", "alice_A_checkin_t15", t15, "scan_alice_A_t15", t15), "already in use");
     assert_eq!(env.event("A").checkin_count, 1);
 }
 
 #[test]
-fn door_code_signed_by_another_key_fails() {
+fn door_scan_signed_by_another_key_fails() {
     let mut env = Env::new(10);
     env.rsvp("A", &env.proof("alice_A")).expect("RSVP");
     env.set_door("A");
-    let (pk, sig, msg) = (env.door::<32>("other_pubkey"), env.door::<64>("other_sig_A_t0"), env.door_msg("A", env.door_t0()));
-    expect_err(env.check_in("A", &env.proof("alice_A_checkin_other_key"), pk, sig, &msg), "WrongDoorKey");
+    let t0 = env.door_t0();
+    let p = env.proof("alice_A_checkin");
+    let msg = env.door_msg("A", &p.nullifier, t0);
+    let (pk, sig) = (env.door::<32>("other_pubkey"), env.door::<64>("other_scan_alice_A_t0"));
+    expect_err(env.check_in("A", &p, t0, pk, sig, &msg), "WrongDoorKey");
 }
 
 #[test]
-fn door_code_for_another_event_fails() {
+fn door_scan_for_another_event_fails() {
     let mut env = Env::new(10);
     env.rsvp("A", &env.proof("alice_A")).expect("RSVP");
     env.set_door("A");
-    let (pk, sig, msg) = (env.door::<32>("pubkey"), env.door::<64>("sig_B_t0"), env.door_msg("B", env.door_t0()));
-    expect_err(env.check_in("A", &env.proof("alice_A_checkin_door_B"), pk, sig, &msg), "WrongDoorEvent");
+    let t0 = env.door_t0();
+    let p = env.proof("alice_A_checkin");
+    let msg = env.door_msg("B", &p.nullifier, t0);
+    let (pk, sig) = (env.door::<32>("pubkey"), env.door::<64>("scan_alice_B_t0"));
+    expect_err(env.check_in("A", &p, t0, pk, sig, &msg), "WrongDoorEvent");
 }
 
 #[test]
-fn door_code_outside_its_window_fails() {
+fn door_scan_of_another_ticket_fails() {
+    let mut env = Env::new(10);
+    env.rsvp("A", &env.proof("alice_A")).expect("RSVP");
+    env.set_door("A");
+    let t0 = env.door_t0();
+    // The door scanned carol's ticket; the transaction carries alice's proof.
+    let carol = env.proof("carol_A").nullifier;
+    let msg = env.door_msg("A", &carol, t0);
+    let (pk, sig) = (env.door::<32>("pubkey"), env.door::<64>("scan_carol_A_t0"));
+    expect_err(env.check_in("A", &env.proof("alice_A_checkin"), t0, pk, sig, &msg), "WrongDoorTicket");
+}
+
+#[test]
+fn door_scan_outside_the_clock_skew_fails() {
+    let mut env = Env::new(10);
+    env.rsvp("A", &env.proof("alice_A")).expect("RSVP");
+    env.set_door("A");
+    let t0 = env.door_t0();
+    env.set_time(t0 + DOOR_CLOCK_SKEW_SECS + 1);
+    expect_err(env.alice_checks_in(), "DoorCodeExpired");
+    env.set_time(t0 - DOOR_CLOCK_SKEW_SECS - 1);
+    expect_err(env.alice_checks_in(), "DoorCodeExpired");
+    env.set_time(t0 + DOOR_CLOCK_SKEW_SECS);
+    env.alice_checks_in().expect("last second of the skew");
+}
+
+#[test]
+fn old_ticket_code_fails_at_the_edge_of_its_window() {
     let mut env = Env::new(10);
     env.rsvp("A", &env.proof("alice_A")).expect("RSVP");
     env.set_door("A");
     let t0 = env.door_t0();
     let window = 30; // the test events' window_secs
-    env.set_time(t0 + window + DOOR_CLOCK_SKEW_SECS + 1);
-    expect_err(env.alice_checks_in(), "DoorCodeExpired");
-    env.set_time(t0 - DOOR_CLOCK_SKEW_SECS - 1);
-    expect_err(env.alice_checks_in(), "DoorCodeExpired");
-    env.set_time(t0 + window + DOOR_CLOCK_SKEW_SECS);
-    env.alice_checks_in().expect("last second of the window");
+    // A screenshot from long ago, scanned now.
+    expect_err(env.scan_in("alice", "alice_A_checkin_old", t0 - 200, "scan_alice_A_t0", t0), "GuestCodeExpired");
+    // The code made at T0 is good for window + skew seconds, not one more.
+    assert_eq!(window + DOOR_CLOCK_SKEW_SECS, 90);
+    env.set_time(t0 + 91);
+    expect_err(env.scan_in("alice", "alice_A_checkin", t0, "scan_alice_A_t91", t0 + 91), "GuestCodeExpired");
+    env.set_time(t0 + 90);
+    env.scan_in("alice", "alice_A_checkin", t0, "scan_alice_A_t90", t0 + 90).expect("last second of the window");
 }
 
 #[test]
-fn check_in_message_must_hash_the_included_door_signature() {
+fn ticket_code_must_carry_the_time_its_proof_was_made_for() {
     let mut env = Env::new(10);
     env.rsvp("A", &env.proof("alice_A")).expect("RSVP");
     env.set_door("A");
-    // A genuine door code (t0), but the proof was made for a different one (t0 + 15).
-    let (pk, sig, msg) = (env.door::<32>("pubkey"), env.door::<64>("sig_A_t0"), env.door_msg("A", env.door_t0()));
-    expect_err(env.check_in("A", &env.proof("alice_A_checkin_t15"), pk, sig, &msg), "InvalidProof");
+    let t0 = env.door_t0();
+    // The proof was made for T0 + 15; the code claims T0 (to look fresher, say).
+    expect_err(env.scan_in("alice", "alice_A_checkin_t15", t0, "scan_alice_A_t0", t0), "InvalidProof");
 }
 
 #[test]
@@ -549,12 +597,13 @@ fn check_in_without_the_ed25519_instruction_right_before_fails() {
     let mut env = Env::new(10);
     env.rsvp("A", &env.proof("alice_A")).expect("RSVP");
     env.set_door("A");
+    let t0 = env.door_t0();
     let p = env.proof("alice_A_checkin");
-    let check_in = env.ix_check_in("A", &p, solana_instructions_sysvar::ID);
+    let check_in = env.ix_check_in("A", &p, t0, solana_instructions_sysvar::ID);
     expect_err(env.send_as_relayer(&[check_in.clone()]), "MissingDoorSignature");
 
     // Present, but not immediately before check_in.
-    let ed = ed25519_ix(&env.door::<32>("pubkey"), &env.door::<64>("sig_A_t0"), &env.door_msg("A", env.door_t0()));
+    let ed = ed25519_ix(&env.door::<32>("pubkey"), &env.door::<64>("scan_alice_A_t0"), &env.door_msg("A", &p.nullifier, t0));
     let relayer = env.relayer.pubkey();
     let filler = system_instruction::transfer(&relayer, &relayer, 0);
     expect_err(env.send_as_relayer(&[ed, filler, check_in]), "MissingDoorSignature");
@@ -565,13 +614,15 @@ fn ed25519_offsets_pointing_at_other_data_fail() {
     let mut env = Env::new(10);
     env.rsvp("A", &env.proof("alice_A")).expect("RSVP");
     env.set_door("A");
-    // The attack: the bytes at the usual places look like a door code (door key, a made-up
-    // "signature" the attacker proved against, the door message), but the offsets send the
-    // runtime to verify the attacker's own key and signature appended after them.
+    let t0 = env.door_t0();
+    let p = env.proof("alice_A_checkin");
+    // The attack: the bytes at the usual places look like a door scan (door key, a made-up
+    // "signature", the door message), but the offsets send the runtime to verify the attacker's
+    // own key and signature appended after them.
     let attacker = Keypair::new();
     let attacker_msg = b"signed by the attacker";
     let attacker_sig = attacker.sign_message(attacker_msg);
-    let door_msg = env.door_msg("A", env.door_t0());
+    let door_msg = env.door_msg("A", &p.nullifier, t0);
     let base = (16 + 32 + 64 + door_msg.len()) as u16;
     let mut data = ed25519_header(base, base + 32, base + 96, attacker_msg.len() as u16);
     data.extend_from_slice(&env.door::<32>("pubkey"));
@@ -581,7 +632,7 @@ fn ed25519_offsets_pointing_at_other_data_fail() {
     data.extend_from_slice(attacker_sig.as_ref());
     data.extend_from_slice(attacker_msg);
     let ed = Instruction::new_with_bytes(solana_sdk_ids::ed25519_program::ID, &data, vec![]);
-    let check_in = env.ix_check_in("A", &env.proof("alice_A_checkin_fake_sig"), solana_instructions_sysvar::ID);
+    let check_in = env.ix_check_in("A", &p, t0, solana_instructions_sysvar::ID);
 
     let res = env.send_as_relayer(&[ed, check_in]);
     // The runtime accepted the attacker's signature (instruction 0 passed); the program refused.
@@ -597,10 +648,12 @@ fn check_in_with_a_fake_instructions_sysvar_fails() {
     let mut env = Env::new(10);
     env.rsvp("A", &env.proof("alice_A")).expect("RSVP");
     env.set_door("A");
+    let t0 = env.door_t0();
+    let p = env.proof("alice_A_checkin");
     let fake = Keypair::new().pubkey();
     let ixs = [
-        ed25519_ix(&env.door::<32>("pubkey"), &env.door::<64>("sig_A_t0"), &env.door_msg("A", env.door_t0())),
-        env.ix_check_in("A", &env.proof("alice_A_checkin"), fake),
+        ed25519_ix(&env.door::<32>("pubkey"), &env.door::<64>("scan_alice_A_t0"), &env.door_msg("A", &p.nullifier, t0)),
+        env.ix_check_in("A", &p, t0, fake),
     ];
     expect_err(env.send_as_relayer(&ixs), "ConstraintAddress");
 }
@@ -752,11 +805,11 @@ impl Env {
         self.send_as_relayer(&[ix])
     }
 
-    /// `who` RSVPs to A and checks in with the door code signed at T0.
+    /// `who` RSVPs to A and the door scans their ticket code (both at T0).
     fn rsvp_and_check_in(&mut self, who: &str) {
         self.rsvp("A", &self.proof(&format!("{who}_A"))).expect("RSVP");
-        let (pk, sig, msg) = (self.door::<32>("pubkey"), self.door::<64>("sig_A_t0"), self.door_msg("A", self.door_t0()));
-        self.check_in("A", &self.proof(&format!("{who}_A_checkin")), pk, sig, &msg).expect("check-in");
+        let t0 = self.door_t0();
+        self.scan_in(who, &format!("{who}_A_checkin"), t0, &format!("scan_{who}_A_t0"), t0).expect("check-in");
     }
 
     /// Door set, clock at the door code's time, alice checked in.

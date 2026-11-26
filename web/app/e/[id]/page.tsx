@@ -4,13 +4,15 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { PublicKey } from "@solana/web3.js";
 import type { Identity } from "@semaphore-protocol/identity";
-import { bigIntToBytes32, msgRsvpRaw, scopeRaw, toHex, type EventAccount, type GroupAccount } from "@ptix/protocol";
+import { bigIntToBytes32, KIND_CHECKIN, markerPda, msgRsvpRaw, scopeRaw, toHex, type EventAccount, type GroupAccount } from "@ptix/protocol";
 import { Card, errMsg, short, Status, type StatusT } from "@/components/ui";
 import { AttendeePerks } from "@/components/perks";
+import { Ticket } from "@/components/ticket";
 import { explorerAddress, explorerTx } from "@/lib/config";
-import { fetchEvent, fetchGroup } from "@/lib/chain";
+import { connection, fetchEvent, fetchGroup } from "@/lib/chain";
 import { loadIdentity, readValue, writeValue } from "@/lib/local";
 import { preloadArtifacts, proveMembership } from "@/lib/prove";
+import { loadTicketId, saveTicketId } from "@/lib/ticket";
 import { callFunction } from "@/lib/supabase";
 
 export default function EventPage() {
@@ -22,6 +24,7 @@ export default function EventPage() {
   const [mySig, setMySig] = useState<string | null>(null);
   const [checkedIn, setCheckedIn] = useState<string | null>(null);
   const [provedIn, setProvedIn] = useState<string | null>(null);
+  const [ticketId, setTicketId] = useState<Uint8Array | null>(null);
   const [loadError, setLoadError] = useState("");
   const [status, setStatus] = useState<StatusT>(null);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
@@ -51,6 +54,19 @@ export default function EventPage() {
     load();
   }, [load, params.id]);
 
+  // The ticket number, and whether the door has checked it in (read from the chain).
+  useEffect(() => {
+    if (!eventPk || !mySig) return;
+    loadTicketId(eventPk, mySig)
+      .then(async (id) => {
+        setTicketId(id);
+        if (id && (await connection().getAccountInfo(markerPda(eventPk, KIND_CHECKIN, id)))) {
+          setCheckedIn((c) => c ?? "door");
+        }
+      })
+      .catch(() => {});
+  }, [eventPk, mySig]);
+
   const commitmentHex = identity ? toHex(bigIntToBytes32(identity.commitment)) : "";
   const isMember = !!group && !!identity && group.commitments.some((c) => toHex(c) === commitmentHex);
 
@@ -67,6 +83,8 @@ export default function EventPage() {
       );
       setStatus({ kind: "busy", text: `Proof built in ${fields.secs} s. Sending it through the relayer…` });
       const { secs, ...proof } = fields;
+      // The proof's nullifier is this member's ticket for this event (the same on every proof).
+      saveTicketId(eventPk, proof.nullifier);
       const res = await callFunction("relay", { action: "rsvp", event: eventPk.toBase58(), ...proof });
       if (res.status === 200 && res.sig) {
         writeValue(`ptix:rsvp:${eventPk.toBase58()}`, res.sig);
@@ -95,20 +113,20 @@ export default function EventPage() {
 
   return (
     <>
+      <div className="row" style={{ marginTop: 16 }}>
+        <span className={open ? "pill live" : "pill"}>{open ? "Registration open" : now < ev.rsvpOpen ? "Opens soon" : "Registration closed"}</span>
+      </div>
       <h1>{ev.title || "Untitled event"}</h1>
       <p className="lead">
         RSVPs {now < ev.rsvpOpen ? "open" : "opened"} {new Date(ev.rsvpOpen * 1000).toLocaleString()} and{" "}
         {now > ev.rsvpClose ? "closed" : "close"} {new Date(ev.rsvpClose * 1000).toLocaleString()}.
       </p>
 
-      <div className="grid2">
+      <div className="stats2">
         <Card title="Going">
           <p className="big-number">
             {ev.rsvpCount}
-            <span className="muted" style={{ fontSize: "1rem", fontWeight: 400 }}>
-              {" "}
-              / {ev.capacity}
-            </span>
+            <span className="of"> / {ev.capacity}</span>
           </p>
           <p className="muted">Counted on-chain. No names, no wallets.</p>
         </Card>
@@ -118,63 +136,67 @@ export default function EventPage() {
         </Card>
       </div>
 
-      <Card title="Your ticket">
-        {going ? (
-          <>
+      {going ? (
+        <>
+          <Ticket ticketId={ticketId} stamp={checkedIn ? "Checked in" : "Going"} proofSecs={provedIn} rsvpSig={mySig} />
+          {provedIn && (
+            <p className="status ok">
+              <span>You&apos;re going. Your proof took {provedIn} s to build, and the relayer paid the fee.</span>
+            </p>
+          )}
+          {checkedIn ? (
             <p className="status ok">
               <span>
-                You&apos;re going.{" "}
-                {provedIn && <>Your proof took {provedIn} s to build, and the relayer paid the fee. </>}
-                {mySig !== "already" && (
-                  <a href={explorerTx(mySig)} target="_blank" rel="noreferrer">
-                    Your RSVP on Explorer
+                You&apos;re checked in.{" "}
+                {checkedIn !== "already" && checkedIn !== "door" && (
+                  <a href={explorerTx(checkedIn)} target="_blank" rel="noreferrer">
+                    Your check-in on Explorer
                   </a>
                 )}
               </span>
             </p>
-            {checkedIn ? (
-              <p className="status ok">
-                <span>
-                  You&apos;re checked in.{" "}
-                  {checkedIn !== "already" && (
-                    <a href={explorerTx(checkedIn)} target="_blank" rel="noreferrer">
-                      Your check-in on Explorer
-                    </a>
-                  )}
-                </span>
+          ) : (
+            <div className="card accent">
+              <div className="card-head">
+                <h2>At the door</h2>
+              </div>
+              <p className="muted">
+                Show your ticket code; the door scans it. Your ticket lives in this browser, so open it on this phone.
               </p>
-            ) : (
-              <p className="hint">
-                At the door, scan the door screen&apos;s QR code with this phone and open it in this browser: your
-                identity lives here.
-              </p>
-            )}
-          </>
-        ) : !identity ? (
-          <p>
-            You need an identity from your group first. <Link href="/join">Create one</Link>.
-          </p>
-        ) : !isMember ? (
-          <p>
-            Your identity isn&apos;t a member of this event&apos;s group yet. Ask the issuer to admit you, then reload.
-          </p>
-        ) : !open ? (
-          <p className="muted">RSVPs aren&apos;t open right now.</p>
-        ) : full ? (
-          <p className="muted">The event is full.</p>
-        ) : (
-          <>
-            <p className="muted">
-              Your browser proves you&apos;re one of the group&apos;s {group.commitments.filter((c) => c.some((b) => b)).length} members
-              without saying which. Nothing that identifies you leaves this device.
+              <Link href={`/e/${eventPk.toBase58()}/checkin`} className="button wide">
+                Show at the door
+              </Link>
+            </div>
+          )}
+        </>
+      ) : (
+        <Card title="Your ticket">
+          {!identity ? (
+            <p>
+              You need an identity from your group first. <Link href="/join">Create one</Link>.
             </p>
-            <button type="button" onClick={rsvp} onPointerEnter={preloadArtifacts} disabled={status?.kind === "busy"}>
-              RSVP anonymously
-            </button>
-          </>
-        )}
-        <Status s={status} />
-      </Card>
+          ) : !isMember ? (
+            <p>
+              Your identity isn&apos;t a member of this event&apos;s group yet. Ask the issuer to admit you, then reload.
+            </p>
+          ) : !open ? (
+            <p className="muted">RSVPs aren&apos;t open right now.</p>
+          ) : full ? (
+            <p className="muted">The event is full.</p>
+          ) : (
+            <>
+              <p className="muted">
+                Your browser proves you&apos;re one of the group&apos;s {group.commitments.filter((c) => c.some((b) => b)).length}{" "}
+                members without saying which. Nothing that identifies you leaves this device.
+              </p>
+              <button type="button" className="wide" onClick={rsvp} onPointerEnter={preloadArtifacts} disabled={status?.kind === "busy"}>
+                RSVP anonymously
+              </button>
+            </>
+          )}
+        </Card>
+      )}
+      <Status s={status} />
 
       {identity && going && <AttendeePerks eventPk={eventPk} ev={ev} identity={identity} checkedIn={!!checkedIn} />}
 

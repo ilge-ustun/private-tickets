@@ -37,7 +37,7 @@ pub enum ErrorCode {
     WrongDoorKey,
     #[msg("The door code is for a different event")]
     WrongDoorEvent,
-    #[msg("The door code is too old, or from the future")]
+    #[msg("The door scan is too old, or from the future")]
     DoorCodeExpired,
     // Perks. New codes go at the end so existing ones keep their numbers.
     #[msg("Invalid perk settings")]
@@ -50,4 +50,9 @@ pub enum ErrorCode {
     PerkExpired,
     #[msg("All of this perk has been claimed")]
     PerkExhausted,
+    // Door scans the guest (check-in v2).
+    #[msg("The door's signature is for a different ticket")]
+    WrongDoorTicket,
+    #[msg("The guest's ticket code is too old, or from the future")]
+    GuestCodeExpired,
 }

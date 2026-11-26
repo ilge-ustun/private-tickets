@@ -41,11 +41,12 @@ test("proof bytes and public inputs match", () => {
   assert.deepEqual(inputs.map(toHex), V.proof.publicInputs);
 });
 
-test("door message is 52 bytes: domain ‖ event ‖ i64 LE time", () => {
-  const m = doorMessage(new Uint8Array(32).fill(7), 1_764_000_000n);
-  assert.equal(m.length, 52);
-  assert.equal(new TextDecoder().decode(m.slice(0, 12)), "ptix:door:v1");
-  assert.equal(new DataView(m.buffer).getBigInt64(44, true), 1_764_000_000n);
+test("door message is 84 bytes: domain ‖ event ‖ nullifier ‖ i64 LE time", () => {
+  const m = doorMessage(new Uint8Array(32).fill(7), new Uint8Array(32).fill(8), 1_764_000_000n);
+  assert.equal(m.length, 84);
+  assert.equal(new TextDecoder().decode(m.slice(0, 12)), "ptix:door:v2");
+  assert.deepEqual(Array.from(m.slice(44, 76)), new Array(32).fill(8));
+  assert.equal(new DataView(m.buffer).getBigInt64(76, true), 1_764_000_000n);
 });
 
 test("encoders reject wrong lengths and out-of-range values", () => {

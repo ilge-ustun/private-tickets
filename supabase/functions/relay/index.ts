@@ -6,7 +6,8 @@
 //   3. one request in flight per (event, action, nullifier) — a DB lock row
 //   4. simulate the transaction (runs the real on-chain verifier), then send
 // Body: { action: "rsvp",    event: base58, proof: hex256, root: hex32, nullifier: hex32 }
-//       { action: "checkin", event, proof, root, nullifier, door: the QR's door code (base64url) }
+//       { action: "checkin", event, proof, root, nullifier, time: when the guest made the proof (unix s),
+//         door: the door's signature on this ticket (base64url of time ‖ sig), sent by the door device }
 //       { action: "perk",    event, perk: base58, proof, root, nullifier, recipient: base58 }
 // Nothing here logs IP addresses or nullifiers.
 import { ed25519 } from "@noble/curves/ed25519.js";
@@ -28,7 +29,8 @@ import {
   doorMessage,
   doorSignatureInstruction,
   type DoorCode,
-  isDoorCodeFresh,
+  isDoorScanFresh,
+  isGuestCodeFresh,
   isRootAccepted,
   KIND_CHECKIN,
   KIND_RSVP,
@@ -67,6 +69,7 @@ Deno.serve(async (req) => {
   let action: "rsvp" | "checkin" | "perk";
   let event: PublicKey, proof: Uint8Array, root: Uint8Array, nullifier: Uint8Array;
   let code: DoorCode | null = null;
+  let guestTime = 0n;
   let perk: PublicKey | null = null, recipient: PublicKey | null = null;
   try {
     const body = await req.json();
@@ -76,7 +79,11 @@ Deno.serve(async (req) => {
     proof = hexBytes(body.proof, 256, "proof");
     root = hexBytes(body.root, 32, "root");
     nullifier = hexBytes(body.nullifier, 32, "nullifier");
-    if (action === "checkin") code = decodeDoorCode(String(body.door ?? ""));
+    if (action === "checkin") {
+      code = decodeDoorCode(String(body.door ?? ""));
+      if (!/^\d{1,12}$/.test(String(body.time))) throw new Error("time must be unix seconds");
+      guestTime = BigInt(String(body.time));
+    }
     if (action === "perk") {
       perk = new PublicKey(String(body.perk));
       recipient = new PublicKey(String(body.recipient));
@@ -139,15 +146,16 @@ Deno.serve(async (req) => {
   } else {
     const c = code!;
     if (ev.doorKey.equals(PublicKey.default)) return json(409, { error: "the host hasn't set up the door yet" });
-    if (!ed25519.verify(c.sig, doorMessage(event.toBytes(), c.unixTime), ev.doorKey.toBytes())) {
-      return json(403, { error: "this code isn't from this event's door" });
+    if (!ed25519.verify(c.sig, doorMessage(event.toBytes(), nullifier, c.unixTime), ev.doorKey.toBytes())) {
+      return json(403, { error: "this scan isn't signed by this event's door" });
     }
-    if (!isDoorCodeFresh(c.unixTime, now, ev.windowSecs)) return json(409, { error: "this door code has expired; scan the current one" });
+    if (!isDoorScanFresh(c.unixTime, now)) return json(409, { error: "the door's clock is off; reload the door screen" });
+    if (!isGuestCodeFresh(guestTime, now, ev.windowSecs)) return json(409, { error: "this ticket code has expired; ask the guest to refresh it" });
     if (!(await conn.getAccountInfo(rsvpMarker))) return json(409, { error: "no RSVP for this ticket" });
     if (await conn.getAccountInfo(checkinMarker)) return json(409, { error: "already checked in" });
     ixs = [
-      doorSignatureInstruction({ doorKey: ev.doorKey, event, code: c }),
-      checkInInstruction({ payer: relayer.publicKey, group: ev.group, event, proof, root, nullifier }),
+      doorSignatureInstruction({ doorKey: ev.doorKey, event, nullifier, code: c }),
+      checkInInstruction({ payer: relayer.publicKey, group: ev.group, event, proof, root, nullifier, guestTime }),
     ];
     signatures = 2; // the Ed25519 instruction's signature is charged like a transaction signature
   }

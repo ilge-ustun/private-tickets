@@ -43,7 +43,8 @@ const config: NextConfig = {
           // Links to Explorer don't tell it which event page you came from.
           { key: "Referrer-Policy", value: "no-referrer" },
           { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+          // The door screen scans tickets with the camera (this site only).
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" },
         ],
       },
     ];

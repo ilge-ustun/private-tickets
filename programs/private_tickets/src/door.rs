@@ -1,8 +1,9 @@
-//! The door's offline signature (design decision #4, option C).
+//! The door's signature on a scanned ticket (design decision #4, revised: the door scans).
 //!
-//! Every few seconds the door device signs `"ptix:door:v1" ‖ event (32) ‖ unix time (i64 LE)`
-//! with its door key and shows the signature as a QR. At check-in the relayer puts one of
-//! Solana's Ed25519 verification instructions right before `check_in`. The runtime verifies that
+//! The guest shows a ticket QR (a proof made in their browser); the door device scans it and
+//! signs `"ptix:door:v2" ‖ event (32) ‖ the ticket's nullifier (32) ‖ unix time (i64 LE)` with its
+//! door key: "this door accepted this ticket now". At check-in the relayer puts one of Solana's
+//! Ed25519 verification instructions right before `check_in`. The runtime verifies that
 //! signature; `check_in` then reads the instruction through the Instructions sysvar to learn
 //! *what* was verified.
 //!
@@ -16,17 +17,17 @@ use anchor_lang::prelude::*;
 
 use crate::error::ErrorCode;
 
-pub const DOMAIN_DOOR: &[u8] = b"ptix:door:v1";
+pub const DOMAIN_DOOR: &[u8] = b"ptix:door:v2";
 
-/// Door message: domain (12) ‖ event (32) ‖ unix time (8) = 52 bytes.
-pub const DOOR_MESSAGE_LEN: usize = DOMAIN_DOOR.len() + 32 + 8;
+/// Door message: domain (12) ‖ event (32) ‖ nullifier (32) ‖ unix time (8) = 84 bytes.
+pub const DOOR_MESSAGE_LEN: usize = DOMAIN_DOOR.len() + 32 + 32 + 8;
 
 const PUBKEY_AT: usize = 16;
 const SIGNATURE_AT: usize = PUBKEY_AT + 32; // 48
 const MESSAGE_AT: usize = SIGNATURE_AT + 64; // 112
 
 /// Total data length of the only Ed25519 instruction we accept.
-pub const ED25519_IX_LEN: usize = MESSAGE_AT + DOOR_MESSAGE_LEN; // 164
+pub const ED25519_IX_LEN: usize = MESSAGE_AT + DOOR_MESSAGE_LEN; // 196
 
 /// "In this same instruction" in the Ed25519 offsets.
 const THIS_IX: u16 = u16::MAX;
@@ -55,11 +56,12 @@ pub const EXPECTED_HEADER: [u8; 16] = {
     h
 };
 
-/// What the runtime verified: `signer` signed `"ptix:door:v1" ‖ event ‖ unix_time`.
+/// What the runtime verified: `signer` signed `"ptix:door:v2" ‖ event ‖ nullifier ‖ unix_time`.
 pub struct DoorCode {
     pub signer: Pubkey,
     pub signature: [u8; 64],
     pub event: Pubkey,
+    pub nullifier: [u8; 32],
     pub unix_time: i64,
 }
 
@@ -79,13 +81,16 @@ pub fn parse_ed25519_door_ix(data: &[u8]) -> Result<DoorCode> {
     signature.copy_from_slice(&data[SIGNATURE_AT..MESSAGE_AT]);
     let mut event = [0u8; 32];
     event.copy_from_slice(&message[event_at..event_at + 32]);
+    let mut nullifier = [0u8; 32];
+    nullifier.copy_from_slice(&message[event_at + 32..event_at + 64]);
     let mut ts = [0u8; 8];
-    ts.copy_from_slice(&message[event_at + 32..]);
+    ts.copy_from_slice(&message[event_at + 64..]);
 
     Ok(DoorCode {
         signer: Pubkey::new_from_array(signer),
         signature,
         event: Pubkey::new_from_array(event),
+        nullifier,
         unix_time: i64::from_le_bytes(ts),
     })
 }
@@ -100,6 +105,7 @@ mod tests {
         d.extend_from_slice(&[9u8; 64]); // signature
         d.extend_from_slice(DOMAIN_DOOR);
         d.extend_from_slice(&[5u8; 32]); // event
+        d.extend_from_slice(&[6u8; 32]); // nullifier
         d.extend_from_slice(&msg_time.to_le_bytes());
         d
     }
@@ -107,8 +113,8 @@ mod tests {
     #[test]
     fn header_matches_solana_builders() {
         // Same bytes as solana_ed25519_program::new_ed25519_instruction_with_signature and
-        // web3.js Ed25519Program.createInstructionWithPublicKey for a 52-byte message.
-        assert_eq!(EXPECTED_HEADER, [1, 0, 48, 0, 255, 255, 16, 0, 255, 255, 112, 0, 52, 0, 255, 255]);
+        // web3.js Ed25519Program.createInstructionWithPublicKey for an 84-byte message.
+        assert_eq!(EXPECTED_HEADER, [1, 0, 48, 0, 255, 255, 16, 0, 255, 255, 112, 0, 84, 0, 255, 255]);
     }
 
     #[test]
@@ -117,6 +123,7 @@ mod tests {
         assert_eq!(d.signer, Pubkey::new_from_array([7u8; 32]));
         assert_eq!(d.signature, [9u8; 64]);
         assert_eq!(d.event, Pubkey::new_from_array([5u8; 32]));
+        assert_eq!(d.nullifier, [6u8; 32]);
         assert_eq!(d.unix_time, 1_800_000_000);
     }
 
