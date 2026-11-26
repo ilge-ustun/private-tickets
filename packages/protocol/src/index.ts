@@ -257,6 +257,28 @@ export function isRootAccepted(g: GroupAccount, root: Uint8Array, nowSec: number
   return !!e && nowSec <= e.supersededAt + ROOT_EXPIRY_SECS;
 }
 
+/** Size of a Marker account: 8 discriminator + event 32 + kind 1 + nullifier 32 + created_at 8. */
+export const MARKER_ACCOUNT_SIZE = 8 + 32 + 1 + 32 + 8;
+
+export interface MarkerAccount {
+  event: PublicKey;
+  kind: number;
+  nullifier: Uint8Array;
+  createdAt: number;
+}
+
+/** Decode a nullifier Marker (one per RSVP or check-in). The event is at byte 8, the kind at 40. */
+export function parseMarker(data: Uint8Array): MarkerAccount {
+  if (!hasDisc(data, DISC.account.Marker) || data.length !== MARKER_ACCOUNT_SIZE) throw new Error("not a Marker account");
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  return {
+    event: new PublicKey(data.slice(8, 40)),
+    kind: data[40],
+    nullifier: data.slice(41, 73),
+    createdAt: Number(dv.getBigInt64(73, true)),
+  };
+}
+
 export interface EventAccount {
   host: PublicKey;
   group: PublicKey;

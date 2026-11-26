@@ -114,3 +114,17 @@ ol.steps li { margin: 6px 0; }
 .big-check { font-size: 4rem; line-height: 1; margin: 0; color: var(--ok); }
 .already-in { background: var(--err-bg); border-radius: var(--radius); padding: 16px; }
 .already-in .big-number { color: var(--err); }
+
+/* Sponsor view */
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 560px) {
+  .grid3 { gap: 8px; }
+  .grid3 .card { padding: 12px; }
+  .grid3 .big-number { font-size: 1.7rem; }
+  .grid3 .muted { font-size: 0.8em; }
+}
+.checks { list-style: none; padding: 0; margin: 8px 0 16px; }
+.checks li { padding: 4px 0; }
+.check-ok span { color: var(--ok); font-weight: 700; }
+.check-err { color: var(--err); }
+.check-err span { font-weight: 700; }

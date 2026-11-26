@@ -177,7 +177,8 @@ export default function EventPage() {
 
       <p className="muted">
         Event <a href={explorerAddress(eventPk.toBase58())} target="_blank" rel="noreferrer">{short(eventPk.toBase58(), 6)}</a> · group{" "}
-        <a href={explorerAddress(ev.group.toBase58())} target="_blank" rel="noreferrer">{short(ev.group.toBase58(), 6)}</a>
+        <a href={explorerAddress(ev.group.toBase58())} target="_blank" rel="noreferrer">{short(ev.group.toBase58(), 6)}</a> ·{" "}
+        <Link href={`/sponsor/${eventPk.toBase58()}`}>Sponsor view</Link>
       </p>
     </>
   );

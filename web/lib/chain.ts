@@ -6,12 +6,15 @@ import {
   bytesToBigInt,
   DISC,
   GROUP_ACCOUNT_SIZE,
+  MARKER_ACCOUNT_SIZE,
   parseEvent,
   parseGroup,
+  parseMarker,
   PROGRAM_ID,
   toHex,
   type EventAccount,
   type GroupAccount,
+  type MarkerAccount,
 } from "@ptix/protocol";
 import { Buffer } from "buffer";
 import { RPC_URL } from "./config";
@@ -90,6 +93,38 @@ export async function eventsByHost(host: PublicKey): Promise<{ pubkey: PublicKey
     ],
   });
   return accs.map((a) => ({ pubkey: a.pubkey, event: parseEvent(a.account.data) }));
+}
+
+/**
+ * Every RSVP and check-in marker of `event`, straight from the chain (Marker discriminator, then
+ * the event at byte 8). The program creates one only after verifying a membership proof.
+ */
+export async function markersByEvent(event: PublicKey): Promise<(MarkerAccount & { address: PublicKey })[]> {
+  const accs = await connection().getProgramAccounts(PROGRAM_ID, {
+    filters: [
+      { dataSize: MARKER_ACCOUNT_SIZE },
+      { memcmp: { offset: 0, bytes: Buffer.from(DISC.account.Marker).toString("base64"), encoding: "base64" } },
+      { memcmp: { offset: 8, bytes: event.toBase58() } },
+    ],
+  });
+  return accs.map((a) => ({ address: a.pubkey, ...parseMarker(a.account.data) }));
+}
+
+const UPGRADEABLE_LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/**
+ * Who can replace the program's code (null = nobody, it's frozen), and the slot of the last deploy.
+ * Program account: u32 tag 2 + programdata address. ProgramData: u32 tag 3 + u64 slot + Option<Pubkey>.
+ */
+export async function programUpgradeInfo(): Promise<{ authority: PublicKey | null; slot: number } | null> {
+  const prog = await connection().getAccountInfo(PROGRAM_ID);
+  if (!prog || !prog.owner.equals(UPGRADEABLE_LOADER) || prog.data.readUInt32LE(0) !== 2) return null;
+  const programData = new PublicKey(prog.data.subarray(4, 36));
+  const pd = await connection().getAccountInfo(programData, { dataSlice: { offset: 0, length: 45 } });
+  if (!pd || pd.data.readUInt32LE(0) !== 3) return null;
+  const slot = Number(pd.data.readBigUInt64LE(4));
+  const authority = pd.data[12] === 1 ? new PublicKey(pd.data.subarray(13, 45)) : null;
+  return { authority, slot };
 }
 
 /** The Semaphore group rebuilt from the on-chain leaves (removed members are zero leaves). */

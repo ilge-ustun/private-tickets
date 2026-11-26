@@ -1,9 +1,53 @@
 import type { NextConfig } from "next";
 
+// Content Security Policy for production builds (`next dev` needs eval, so it gets none).
+// - scripts only from this site; 'unsafe-inline' because Next.js inlines its bootstrap scripts,
+//   and 'wasm-unsafe-eval' so the browser can compile the Semaphore circuit (WebAssembly)
+// - workers from blob: URLs (snarkjs starts its proving threads that way)
+// - network only to this site, the Solana RPC and the Supabase functions
+const rpc = process.env.NEXT_PUBLIC_RPC_URL || "https://api.devnet.solana.com";
+const supabase = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+const origin = (u: string) => {
+  try {
+    return new URL(u).origin;
+  } catch {
+    return "";
+  }
+};
+const connect = [origin(rpc), origin(rpc).replace(/^http/, "ws"), origin(supabase)].filter(Boolean);
+const csp = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+  "worker-src 'self' blob:",
+  `connect-src 'self' ${connect.join(" ")}`,
+  "img-src 'self' data: blob:",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
 const config: NextConfig = {
   // @ptix/protocol ships TypeScript source from packages/protocol.
   transpilePackages: ["@ptix/protocol"],
   poweredByHeader: false,
+  async headers() {
+    if (process.env.NODE_ENV !== "production") return [];
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: csp },
+          // Links to Explorer don't tell it which event page you came from.
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+        ],
+      },
+    ];
+  },
 };
 
 export default config;

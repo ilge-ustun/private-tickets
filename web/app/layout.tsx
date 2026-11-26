@@ -22,6 +22,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <Link href="/join">Join</Link>
             <Link href="/issuer">Issuer</Link>
             <Link href="/host">Host</Link>
+            <Link href="/sponsor">Sponsor</Link>
           </nav>
         </header>
         <main>{children}</main>

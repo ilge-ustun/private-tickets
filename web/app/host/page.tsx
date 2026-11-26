@@ -165,7 +165,10 @@ export default function HostPage() {
                 .map(({ pubkey, event }) => (
                   <tr key={pubkey.toBase58()}>
                     <td>
-                      <Link href={`/e/${pubkey.toBase58()}`}>{event.title || short(pubkey.toBase58())}</Link>
+                      <Link href={`/e/${pubkey.toBase58()}`}>{event.title || short(pubkey.toBase58())}</Link>{" "}
+                      <Link href={`/sponsor/${pubkey.toBase58()}`} className="muted">
+                        (sponsor view)
+                      </Link>
                     </td>
                     <td>
                       {event.rsvpCount} / {event.capacity}
