@@ -34,7 +34,9 @@ export default function CheckInPage() {
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [code, setCode] = useState<{ raw: string; parsed: DoorCode } | null>(null);
   const [codeError, setCodeError] = useState("");
-  const [done, setDone] = useState<{ sig: string; secs?: string } | null>(null);
+  // `now`: this page just checked the ticket in. Otherwise the ticket was checked in before (this
+  // browser remembers it, or the relayer says so), and the page must not look like a new entry.
+  const [done, setDone] = useState<{ sig: string; secs?: string; now: boolean } | null>(null);
   const [loadError, setLoadError] = useState("");
   const [status, setStatus] = useState<StatusT>(null);
   const started = useRef(false);
@@ -49,7 +51,7 @@ export default function CheckInPage() {
     setEventPk(pk);
     setIdentity(loadIdentity());
     const saved = readValue(`ptix:checkin:${pk.toBase58()}`);
-    if (saved) setDone({ sig: saved });
+    if (saved) setDone({ sig: saved, now: false });
     // A re-scan with this page already open may only change the fragment (no reload).
     const readCode = () => {
       const m = window.location.hash.match(/[#&]d=([A-Za-z0-9_-]+)/);
@@ -91,12 +93,12 @@ export default function CheckInPage() {
       const res = await callFunction("relay", { action: "checkin", event: eventPk.toBase58(), ...proof, door: code.raw });
       if (res.status === 200 && res.sig) {
         writeValue(`ptix:checkin:${eventPk.toBase58()}`, res.sig);
-        setDone({ sig: res.sig, secs });
+        setDone({ sig: res.sig, secs, now: true });
         setStatus(null);
         window.history.replaceState(null, "", window.location.pathname); // the code is spent
       } else if (res.status === 409 && /already checked in/.test(res.error ?? "")) {
         writeValue(`ptix:checkin:${eventPk.toBase58()}`, "already");
-        setDone({ sig: "already" });
+        setDone({ sig: "already", now: false });
         setStatus(null);
       } else {
         const text = [res.error ?? `relay failed (${res.status})`, res.reason].filter(Boolean).join(": ");
@@ -120,7 +122,13 @@ export default function CheckInPage() {
 
   const title = ev.title || "Untitled event";
   let body;
-  if (done) {
+  const explorerLink =
+    done && done.sig !== "already" ? (
+      <a href={explorerTx(done.sig)} target="_blank" rel="noreferrer">
+        Your check-in on Explorer
+      </a>
+    ) : null;
+  if (done?.now) {
     body = (
       <div className="checked-in">
         <p className="big-check" aria-hidden>
@@ -129,14 +137,16 @@ export default function CheckInPage() {
         <p className="big-number">You&apos;re in</p>
         <p>
           {done.secs && <>Your proof took {done.secs} s; the relayer paid the fee. </>}
-          {done.sig !== "already" ? (
-            <a href={explorerTx(done.sig)} target="_blank" rel="noreferrer">
-              Your check-in on Explorer
-            </a>
-          ) : (
-            "This ticket was already checked in."
-          )}
+          {explorerLink}
         </p>
+      </div>
+    );
+  } else if (done) {
+    body = (
+      <div className="checked-in already-in">
+        <p className="big-number">Already checked in</p>
+        <p>This ticket was checked in earlier and can&apos;t be used to enter again.</p>
+        {explorerLink && <p>{explorerLink}</p>}
       </div>
     );
   } else if (codeError) {

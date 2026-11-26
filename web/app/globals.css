@@ -112,3 +112,5 @@ ol.steps li { margin: 6px 0; }
 .door-bar { height: 4px; background: var(--accent); border-radius: 2px; margin: 12px auto 0; max-width: 520px; transition: width 1s linear; }
 .checked-in { text-align: center; padding: 8px 0; }
 .big-check { font-size: 4rem; line-height: 1; margin: 0; color: var(--ok); }
+.already-in { background: var(--err-bg); border-radius: var(--radius); padding: 16px; }
+.already-in .big-number { color: var(--err); }
