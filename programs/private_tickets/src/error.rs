@@ -55,4 +55,6 @@ pub enum ErrorCode {
     WrongDoorTicket,
     #[msg("The guest's ticket code is too old, or from the future")]
     GuestCodeExpired,
+    #[msg("The perk ID doesn't match its settings")]
+    InvalidPerkId,
 }

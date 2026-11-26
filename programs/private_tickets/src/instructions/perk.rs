@@ -1,5 +1,9 @@
 //! Perks: a sponsor funds a vault with tokens (e.g. devnet USDC), and each person who checked in to
 //! the event claims `amount` once, to a wallet they name, without saying who they are.
+//! The sponsor may fund the vault first (e.g. from a Pollar wallet, which can pay but can't sign
+//! program instructions) and let anyone, normally the relayer, write the perk record afterwards:
+//! the perk's ID is a hash of all its settings, so a funded vault can only ever belong to exactly
+//! the settings the sponsor paid for. Nobody can front-run the record with other ones.
 //! The proof uses the event's scope (so its nullifier is the person's ticket) and the message
 //! keccak("ptix:perk:v1" ‖ perk ‖ recipient), so a relayer can't redirect the payout.
 use anchor_lang::{
@@ -24,6 +28,34 @@ const TOKEN_ACCOUNT_LEN: usize = 165;
 const TOKEN_STATE_AT: usize = 108; // 1 = initialized, 2 = frozen
 const SPL_TRANSFER: u8 = 3;
 
+pub const DOMAIN_PERK_ID: &[u8] = b"ptix:perk-id:v1";
+
+/// keccak("ptix:perk-id:v1" ‖ event ‖ sponsor ‖ mint ‖ amount (u64 LE) ‖ max_claims (u32 LE) ‖
+/// expires_at (i64 LE) ‖ title)[..16]: the perk's ID, committing to every setting.
+pub fn perk_id_for(
+    event: &Pubkey,
+    sponsor: &Pubkey,
+    mint: &Pubkey,
+    amount: u64,
+    max_claims: u32,
+    expires_at: i64,
+    title: &str,
+) -> [u8; 16] {
+    let h = zk::keccak(&[
+        DOMAIN_PERK_ID,
+        event.as_ref(),
+        sponsor.as_ref(),
+        mint.as_ref(),
+        &amount.to_le_bytes(),
+        &max_claims.to_le_bytes(),
+        &expires_at.to_le_bytes(),
+        title.as_bytes(),
+    ]);
+    let mut id = [0u8; 16];
+    id.copy_from_slice(&h[..16]);
+    id
+}
+
 struct TokenAccount {
     mint: Pubkey,
     owner: Pubkey,
@@ -46,18 +78,18 @@ fn associated_token_address(owner: &Pubkey, mint: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[owner.as_ref(), TOKEN_PROGRAM_ID.as_ref(), mint.as_ref()], &ATA_PROGRAM_ID).0
 }
 
-/// Sponsor: create a perk for the event's attendees. The vault (the perk's associated token
-/// account) must already hold `amount × max_claims`: the client creates and funds it in the same
-/// transaction, before this instruction.
+/// Create a perk for the event's attendees. The vault (the perk's associated token account) must
+/// already hold `amount × max_claims`. Anyone may pay for the record (the sponsor, or the relayer
+/// after the sponsor funded the vault); `sponsor` is recorded, and the ID must match the settings.
 #[derive(Accounts)]
 #[instruction(perk_id: [u8; 16])]
 pub struct CreatePerk<'info> {
     #[account(mut)]
-    pub sponsor: Signer<'info>,
+    pub payer: Signer<'info>,
     pub event: Box<Account<'info, Event>>,
     #[account(
         init,
-        payer = sponsor,
+        payer = payer,
         space = 8 + Perk::INIT_SPACE,
         seeds = [PERK_SEED, perk_id.as_ref()],
         bump,
@@ -77,9 +109,16 @@ pub fn handle_create_perk(
     amount: u64,
     max_claims: u32,
     expires_at: i64,
+    sponsor: Pubkey,
 ) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     require!(title.len() <= MAX_TITLE_LEN, ErrorCode::TextTooLong);
+    let event_key = ctx.accounts.event.key();
+    let mint_key = ctx.accounts.mint.key();
+    require!(
+        perk_id == perk_id_for(&event_key, &sponsor, &mint_key, amount, max_claims, expires_at, &title),
+        ErrorCode::InvalidPerkId
+    );
     require!(amount > 0 && max_claims > 0 && expires_at > now, ErrorCode::InvalidPerkSettings);
     let total = amount.checked_mul(max_claims as u64).ok_or(ErrorCode::InvalidPerkSettings)?;
 
@@ -98,8 +137,8 @@ pub fn handle_create_perk(
     require!(v.amount >= total, ErrorCode::VaultUnderfunded);
 
     let perk = &mut ctx.accounts.perk;
-    perk.sponsor = ctx.accounts.sponsor.key();
-    perk.event = ctx.accounts.event.key();
+    perk.sponsor = sponsor;
+    perk.event = event_key;
     perk.perk_id = perk_id;
     perk.title = title;
     perk.mint = mint.key();

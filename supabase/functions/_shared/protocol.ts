@@ -703,34 +703,63 @@ export function tokenAccountAmount(data: Uint8Array | null | undefined): bigint 
   return new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(64, true);
 }
 
-/** `create_perk`: the sponsor's vault (the perk's ATA) must already hold amount × maxClaims. */
-export function createPerkInstruction(a: {
-  sponsor: PublicKey;
+/** A perk's settings. Its ID (and so its address and its vault) is a hash of all of them. */
+export interface PerkSettings {
   event: PublicKey;
-  perkId: Uint8Array;
-  title: string;
+  sponsor: PublicKey;
   mint: PublicKey;
   amount: bigint;
   maxClaims: number;
   expiresAt: number;
-  programId?: PublicKey;
-}): TransactionInstruction {
-  need(a.perkId, 16, "perkId");
+  title: string;
+}
+
+/**
+ * keccak("ptix:perk-id:v1" ‖ event ‖ sponsor ‖ mint ‖ amount (u64 LE) ‖ max_claims (u32 LE) ‖
+ * expires_at (i64 LE) ‖ title)[..16]. A sponsor can fund the vault first (e.g. from a Pollar
+ * wallet) and let the relayer write the record: the vault belongs to exactly these settings.
+ */
+export function perkIdFor(p: PerkSettings): Uint8Array {
+  const amount = new Uint8Array(8);
+  new DataView(amount.buffer).setBigUint64(0, p.amount, true);
+  return keccak_256(
+    concatBytes(
+      utf8ToBytes("ptix:perk-id:v1"),
+      p.event.toBytes(),
+      p.sponsor.toBytes(),
+      p.mint.toBytes(),
+      amount,
+      u32le(p.maxClaims),
+      i64le(p.expiresAt),
+      utf8ToBytes(p.title),
+    ),
+  ).slice(0, 16);
+}
+
+/** The perk's address and its vault (the perk's associated token account) for these settings. */
+export function perkAddresses(p: PerkSettings, programId: PublicKey = PROGRAM_ID) {
+  const perkId = perkIdFor(p);
+  const perk = perkPda(perkId, programId);
+  return { perkId, perk, vault: associatedTokenAddress(perk, p.mint) };
+}
+
+/** `create_perk`: the vault must already hold amount × maxClaims. Anyone may pay (`payer`). */
+export function createPerkInstruction(a: PerkSettings & { payer: PublicKey; programId?: PublicKey }): TransactionInstruction {
   const programId = a.programId ?? PROGRAM_ID;
-  const perk = perkPda(a.perkId, programId);
+  const { perkId, perk, vault } = perkAddresses(a, programId);
   const amount = new Uint8Array(8);
   new DataView(amount.buffer).setBigUint64(0, a.amount, true);
   return new TransactionInstruction({
     programId,
     keys: [
-      { pubkey: a.sponsor, isSigner: true, isWritable: true },
+      { pubkey: a.payer, isSigner: true, isWritable: true },
       { pubkey: a.event, isSigner: false, isWritable: false },
       { pubkey: perk, isSigner: false, isWritable: true },
       { pubkey: a.mint, isSigner: false, isWritable: false },
-      { pubkey: associatedTokenAddress(perk, a.mint), isSigner: false, isWritable: false },
+      { pubkey: vault, isSigner: false, isWritable: false },
       { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
     ],
-    data: ixData(DISC.ix.createPerk, a.perkId, borshString(a.title), amount, u32le(a.maxClaims), i64le(a.expiresAt)),
+    data: ixData(DISC.ix.createPerk, perkId, borshString(a.title), amount, u32le(a.maxClaims), i64le(a.expiresAt), a.sponsor.toBytes()),
   });
 }
 

@@ -10,7 +10,7 @@ import {
   createAtaIdempotentInstruction,
   createPerkInstruction,
   msgPerkRaw,
-  perkPda,
+  perkAddresses,
   scopeRaw,
   splTransferInstruction,
   USDC_DEVNET_MINT,
@@ -72,23 +72,22 @@ export function SponsorPerks({ eventPk, ev }: { eventPk: PublicKey; ev: EventAcc
       const total = amount * BigInt(count);
       if (usdcBal !== null && usdcBal < total) throw new Error(`This needs ${usdc(total)} USDC; the sponsor key holds ${usdc(usdcBal)}.`);
       setStatus({ kind: "busy", text: "Funding the perk…" });
-      const perkId = crypto.getRandomValues(new Uint8Array(16));
-      const perk = perkPda(perkId);
-      const vault = associatedTokenAddress(perk, USDC_DEVNET_MINT);
+      // The perk's address (and vault) is a hash of all its settings, sponsor included.
+      const settings = {
+        event: eventPk,
+        sponsor: sponsor.publicKey,
+        mint: USDC_DEVNET_MINT,
+        amount,
+        maxClaims: count,
+        expiresAt: Math.floor(Date.now() / 1000) + Number(form.days) * 86_400,
+        title: form.title.trim(),
+      };
+      const { perk, vault } = perkAddresses(settings);
       await sendTx(
         [
           createAtaIdempotentInstruction(sponsor.publicKey, perk, USDC_DEVNET_MINT),
           splTransferInstruction(associatedTokenAddress(sponsor.publicKey, USDC_DEVNET_MINT), vault, sponsor.publicKey, total),
-          createPerkInstruction({
-            sponsor: sponsor.publicKey,
-            event: eventPk,
-            perkId,
-            title: form.title.trim(),
-            mint: USDC_DEVNET_MINT,
-            amount,
-            maxClaims: count,
-            expiresAt: Math.floor(Date.now() / 1000) + Number(form.days) * 86_400,
-          }),
+          createPerkInstruction({ ...settings, payer: sponsor.publicKey }),
         ],
         sponsor,
       );

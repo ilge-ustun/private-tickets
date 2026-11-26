@@ -9,6 +9,8 @@
 //       { action: "checkin", event, proof, root, nullifier, time: when the guest made the proof (unix s),
 //         door: the door's signature on this ticket (base64url of time ‖ sig), sent by the door device }
 //       { action: "perk",    event, perk: base58, proof, root, nullifier, recipient: base58 }
+//       { action: "perk_create", event, sponsor: base58, title, amount: base units, maxClaims, expiresAt }
+//         after the sponsor funded the perk's vault (e.g. via Pollar): writes the perk record.
 // Nothing here logs IP addresses or nullifiers.
 import { ed25519 } from "@noble/curves/ed25519.js";
 import {
@@ -25,6 +27,9 @@ import {
   checkInInstruction,
   claimPerkInstruction,
   createAtaIdempotentInstruction,
+  createPerkInstruction,
+  perkAddresses,
+  USDC_DEVNET_MINT,
   decodeDoorCode,
   doorMessage,
   doorSignatureInstruction,
@@ -62,9 +67,104 @@ async function confirmByPolling(conn: Connection, sig: string, lastValidBlockHei
   }
 }
 
+const PERK_SPACE = 8 + 32 + 32 + 16 + (4 + 64) + 32 + 32 + 8 + 4 + 4 + 8 + 1;
+const MAX_PERKS_PER_EVENT = 5;
+
+/** Send `ixs` paid by the relayer: simulate (readable errors, no fee on failure), send, confirm. */
+async function relaySend(conn: Connection, relayer: Keypair, ixs: TransactionInstruction[]) {
+  const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+  const tx = new Transaction({ feePayer: relayer.publicKey, blockhash, lastValidBlockHeight }).add(...ixs);
+  tx.sign(relayer);
+  const sim = await conn.simulateTransaction(tx);
+  if (sim.value.err) {
+    const reason = (sim.value.logs ?? []).find((l) => l.includes("Error Message:")) ?? JSON.stringify(sim.value.err);
+    return { ok: false as const, reason };
+  }
+  const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: true });
+  if ((await confirmByPolling(conn, sig, lastValidBlockHeight)) === "failed") return { ok: false as const, reason: "failed on-chain", sig };
+  return { ok: true as const, sig };
+}
+
+/**
+ * perk_create: the sponsor already paid amount × maxClaims into the vault of the perk with these
+ * settings (the perk's ID is a hash of them, so nobody can attach other settings to that vault).
+ * The relayer writes the record and pays its rent.
+ */
+async function perkCreate(body: Record<string, unknown>): Promise<Response> {
+  let settings;
+  try {
+    const amount = BigInt(String(body.amount));
+    const maxClaims = Number(body.maxClaims);
+    const expiresAt = Number(body.expiresAt);
+    const title = String(body.title ?? "").trim();
+    settings = {
+      event: new PublicKey(String(body.event)),
+      sponsor: new PublicKey(String(body.sponsor)),
+      mint: USDC_DEVNET_MINT,
+      amount,
+      maxClaims,
+      expiresAt,
+      title,
+    };
+    const now = Math.floor(Date.now() / 1000);
+    if (!(amount > 0n && amount <= 100_000_000n)) throw new Error("amount must be between 0 and 100 USDC");
+    if (!(Number.isInteger(maxClaims) && maxClaims >= 1 && maxClaims <= 1000)) throw new Error("maxClaims must be 1–1000");
+    if (!(Number.isInteger(expiresAt) && expiresAt > now && expiresAt <= now + 90 * 86_400)) throw new Error("expiresAt must be within 90 days");
+    if (new TextEncoder().encode(title).length > 64) throw new Error("title too long");
+  } catch (e) {
+    return json(400, { error: e instanceof Error ? e.message : "bad request" });
+  }
+
+  const conn = new Connection(env("RPC_URL"), "confirmed");
+  const relayer = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(env("RELAYER_SECRET_KEY"))));
+  const db = createClient(env("SUPABASE_URL"), serviceKey(), { auth: { persistSession: false } });
+
+  const eventAcc = await conn.getAccountInfo(settings.event);
+  if (!eventAcc || !eventAcc.owner.equals(PROGRAM_ID)) return json(404, { error: "unknown event" });
+  const { perk, vault } = perkAddresses(settings);
+  if (await conn.getAccountInfo(perk)) return json(409, { error: "this perk already exists", perk: perk.toBase58() });
+  const total = settings.amount * BigInt(settings.maxClaims);
+  const funded = tokenAccountAmount((await conn.getAccountInfo(vault))?.data);
+  if (funded < total) return json(409, { error: "the perk's vault isn't fully funded yet", funded: funded.toString(), needed: total.toString() });
+
+  const { count } = await db
+    .from("relay_requests")
+    .select("*", { count: "exact", head: true })
+    .eq("event_pk", settings.event.toBase58())
+    .eq("action", "perk_create")
+    .neq("status", "failed");
+  if ((count ?? 0) >= MAX_PERKS_PER_EVENT) return json(429, { error: "relayer limit of perks for this event reached" });
+  const midnight = new Date();
+  midnight.setUTCHours(0, 0, 0, 0);
+  const { data: spentRows } = await db.from("relay_requests").select("lamports").eq("status", "sent").gte("created_at", midnight.toISOString());
+  const spent = (spentRows ?? []).reduce((s: number, r: { lamports: number }) => s + Number(r.lamports), 0);
+  const cost = SIG_FEE + (await conn.getMinimumBalanceForRentExemption(PERK_SPACE));
+  if (spent + cost > Number(Deno.env.get("DAILY_LAMPORT_BUDGET") ?? 1_000_000_000)) return json(429, { error: "relayer daily budget reached" });
+
+  const key = { event_pk: settings.event.toBase58(), action: "perk_create", nullifier: toHex(perk.toBytes()) };
+  const { error: lockErr } = await db.from("relay_requests").insert({ ...key, status: "pending" });
+  if (lockErr) return json(lockErr.code === "23505" ? 409 : 500, { error: lockErr.code === "23505" ? "already submitted" : "relayer database error" });
+  const release = () => db.from("relay_requests").delete().match(key);
+  try {
+    const r = await relaySend(conn, relayer, [createPerkInstruction({ ...settings, payer: relayer.publicKey })]);
+    if (!r.ok) {
+      await release();
+      return json(400, { error: "rejected by the program", reason: r.reason });
+    }
+    await db.from("relay_requests").update({ status: "sent", sig: r.sig, lamports: cost, updated_at: new Date().toISOString() }).match(key);
+    return json(200, { sig: r.sig, perk: perk.toBase58() });
+  } catch (e) {
+    await release();
+    return json(502, { error: "could not reach Solana, try again", detail: e instanceof Error ? e.message.slice(0, 200) : undefined });
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json(405, { error: "POST only" });
+  // Perk records have their own body; everything else carries a proof.
+  const raw = await req.clone().json().catch(() => null);
+  if (raw && raw.action === "perk_create") return perkCreate(raw);
 
   let action: "rsvp" | "checkin" | "perk";
   let event: PublicKey, proof: Uint8Array, root: Uint8Array, nullifier: Uint8Array;

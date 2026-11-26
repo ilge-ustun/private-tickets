@@ -15,6 +15,8 @@ import {
   parsePerkClaim,
   PERK_CLAIM_ACCOUNT_SIZE,
   perkClaimPda,
+  perkAddresses,
+  perkIdFor,
   perkPda,
   splTransferInstruction,
   TOKEN_PROGRAM_ID,
@@ -38,22 +40,31 @@ function sameAccounts(ixName: string, keys: { isSigner: boolean; isWritable: boo
   });
 }
 
-test("create_perk matches Anchor's encoding; the vault is the perk's ATA", () => {
-  const perkId = bytes(16, 0xe1);
-  const a = { perkId, title: "0.10 USDC to spend on x402 ✨", mint: USDC_DEVNET_MINT, amount: 100_000n, maxClaims: 50, expiresAt: 1_800_086_400 };
-  const ix = createPerkInstruction({ sponsor: pk(), event: pk(), ...a });
+test("create_perk matches Anchor's encoding; the ID commits to every setting", () => {
+  const settings = {
+    event: pk(), sponsor: pk(), mint: USDC_DEVNET_MINT, amount: 100_000n, maxClaims: 50,
+    expiresAt: 1_800_086_400, title: "0.10 USDC to spend on x402 ✨",
+  };
+  const payer = pk();
+  const ix = createPerkInstruction({ ...settings, payer });
+  const { perkId, perk, vault } = perkAddresses(settings);
   const expected = ixCoder.encode("create_perk", {
     perk_id: arr(perkId),
-    title: a.title,
+    title: settings.title,
     amount: new BN(100_000),
     max_claims: 50,
-    expires_at: new BN(a.expiresAt),
+    expires_at: new BN(settings.expiresAt),
+    sponsor: settings.sponsor,
   });
   assert.deepEqual(ix.data, expected);
   sameAccounts("create_perk", ix.keys);
-  const perk = perkPda(perkId);
-  assert.ok(ix.keys[2].pubkey.equals(perk));
-  assert.ok(ix.keys[4].pubkey.equals(associatedTokenAddress(perk, USDC_DEVNET_MINT)));
+  assert.ok(ix.keys[0].pubkey.equals(payer), "payer, not the sponsor, signs");
+  assert.ok(ix.keys[2].pubkey.equals(perk) && perk.equals(perkPda(perkId)));
+  assert.ok(ix.keys[4].pubkey.equals(vault) && vault.equals(associatedTokenAddress(perk, USDC_DEVNET_MINT)));
+  // Change any setting and the ID (so the address and vault) changes.
+  for (const change of [{ maxClaims: 51 }, { amount: 100_001n }, { expiresAt: 1_800_086_401 }, { title: "other" }, { sponsor: pk() }, { event: pk() }]) {
+    assert.notDeepEqual(arr(perkIdFor({ ...settings, ...change })), arr(perkId), JSON.stringify(Object.keys(change)));
+  }
 });
 
 test("claim_perk matches Anchor's encoding and derives every account", () => {

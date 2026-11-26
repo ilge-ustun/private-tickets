@@ -399,7 +399,8 @@
     {
       "name": "create_perk",
       "docs": [
-        "Sponsor: a perk for the people who checked in to an event, paid from a funded vault."
+        "A perk for the people who checked in to an event, paid from a vault the sponsor funded.",
+        "Anyone may pay for the record; the perk ID must be the hash of its settings."
       ],
       "discriminator": [
         48,
@@ -413,7 +414,7 @@
       ],
       "accounts": [
         {
-          "name": "sponsor",
+          "name": "payer",
           "writable": true,
           "signer": true
         },
@@ -477,6 +478,10 @@
         {
           "name": "expires_at",
           "type": "i64"
+        },
+        {
+          "name": "sponsor",
+          "type": "pubkey"
         }
       ]
     },
@@ -825,6 +830,11 @@
       "code": 6024,
       "name": "GuestCodeExpired",
       "msg": "The guest's ticket code is too old, or from the future"
+    },
+    {
+      "code": 6025,
+      "name": "InvalidPerkId",
+      "msg": "The perk ID doesn't match its settings"
     }
   ],
   "types": [

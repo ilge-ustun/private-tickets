@@ -80,7 +80,9 @@ pub mod private_tickets {
         instructions::check_in::handle_check_in(ctx, proof, root, nullifier, guest_time)
     }
 
-    /// Sponsor: a perk for the people who checked in to an event, paid from a funded vault.
+    /// A perk for the people who checked in to an event, paid from a vault the sponsor funded.
+    /// Anyone may pay for the record; the perk ID must be the hash of its settings.
+    #[allow(clippy::too_many_arguments)]
     pub fn create_perk(
         ctx: Context<CreatePerk>,
         perk_id: [u8; 16],
@@ -88,8 +90,9 @@ pub mod private_tickets {
         amount: u64,
         max_claims: u32,
         expires_at: i64,
+        sponsor: Pubkey,
     ) -> Result<()> {
-        instructions::perk::handle_create_perk(ctx, perk_id, title, amount, max_claims, expires_at)
+        instructions::perk::handle_create_perk(ctx, perk_id, title, amount, max_claims, expires_at, sponsor)
     }
 
     /// Anyone (normally the relayer) claims a perk for an attendee, to the recipient named in the proof.

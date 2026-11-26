@@ -670,6 +670,7 @@ fn check_in_before_the_host_sets_a_door_key_fails() {
 // program (loaded by LiteSVM) runs the payout transfer.
 
 use private_tickets::{
+    instructions::perk::perk_id_for,
     state::{Perk, PerkClaim},
     ATA_PROGRAM_ID, PERK_CLAIM_SEED, PERK_SEED, TOKEN_PROGRAM_ID,
 };
@@ -697,11 +698,15 @@ fn ata(owner: &Pubkey, mint: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[owner.as_ref(), TOKEN_PROGRAM_ID.as_ref(), mint.as_ref()], &ATA_PROGRAM_ID).0
 }
 
+/// One of the fixtures' perks ("P3": 3 claims, "P1": 1 claim) with its vault in place.
 struct PerkSetup {
-    sponsor: Keypair,
+    name: &'static str,
+    payer: Keypair,
+    sponsor: Pubkey,
     mint: Pubkey,
     perk: Pubkey,
     vault: Pubkey,
+    max_claims: u32,
 }
 
 impl Env {
@@ -717,40 +722,62 @@ impl Env {
         u64::from_le_bytes(d[64..72].try_into().unwrap())
     }
 
-    fn perk_id(&self) -> [u8; 16] {
-        hex::<16>(self.cases["perk"]["id"].as_str().unwrap())
+    fn perk_field(&self, field: &str) -> &serde_json::Value {
+        &self.cases["perk"][field]
+    }
+
+    fn perk_expires_at(&self) -> i64 {
+        self.perk_field("expires_at").as_i64().unwrap()
     }
 
     fn recipient(&self, name: &str) -> Pubkey {
         Pubkey::new_from_array(hex::<32>(self.cases["perk"]["recipients"][name].as_str().unwrap()))
     }
 
-    /// A mint and the perk's vault holding `funded` tokens (the perk itself not created yet).
-    fn perk_tokens(&mut self, funded: u64) -> PerkSetup {
-        let perk = Pubkey::find_program_address(&[PERK_SEED, &self.perk_id()], &private_tickets::id()).0;
-        assert_eq!(perk.to_string(), self.cases["perk"]["pda"].as_str().unwrap(), "perk PDA mismatch JS/Rust");
-        let sponsor = Keypair::new();
-        self.svm.airdrop(&sponsor.pubkey(), 1_000_000_000).unwrap();
-        let mint = Pubkey::new_unique();
+    /// The fixtures' perk `name`: its settings rebuilt here, its ID and address checked against JS,
+    /// a mint, and the perk's vault holding `funded` tokens (the record not created yet).
+    fn perk_tokens(&mut self, name: &'static str, funded: u64) -> PerkSetup {
+        let def = &self.cases["perk"]["perks"][name];
+        let max_claims = def["max_claims"].as_u64().unwrap() as u32;
+        let sponsor = Pubkey::new_from_array(hex::<32>(self.perk_field("sponsor").as_str().unwrap()));
+        let mint = Pubkey::new_from_array(hex::<32>(self.perk_field("mint").as_str().unwrap()));
+        let id = perk_id_for(
+            &self.event_pda("A"),
+            &sponsor,
+            &mint,
+            PERK_AMOUNT,
+            max_claims,
+            self.perk_expires_at(),
+            self.perk_field("title").as_str().unwrap(),
+        );
+        assert_eq!(id, hex::<16>(def["id"].as_str().unwrap()), "perk ID mismatch JS/Rust");
+        let perk = Pubkey::find_program_address(&[PERK_SEED, &id], &private_tickets::id()).0;
+        assert_eq!(perk.to_string(), def["pda"].as_str().unwrap(), "perk PDA mismatch JS/Rust");
+        // Anyone pays for the record: here a fresh key, not the sponsor (as the relayer does).
+        let payer = Keypair::new();
+        self.svm.airdrop(&payer.pubkey(), 1_000_000_000).unwrap();
         self.put_token_account(mint, mint_data());
         let vault = ata(&perk, &mint);
         self.put_token_account(vault, token_account_data(&mint, &perk, funded));
-        PerkSetup { sponsor, mint, perk, vault }
+        PerkSetup { name, payer, sponsor, mint, perk, vault, max_claims }
     }
 
-    fn ix_create_perk(&self, s: &PerkSetup, vault: Pubkey, max_claims: u32, expires_at: i64) -> Instruction {
+    /// `create_perk` with the perk's own settings, except where a test overrides one.
+    fn ix_create_perk(&self, s: &PerkSetup, vault: Pubkey, max_claims: u32) -> Instruction {
+        let def = &self.cases["perk"]["perks"][s.name];
         Instruction::new_with_bytes(
             private_tickets::id(),
             &private_tickets::instruction::CreatePerk {
-                perk_id: self.perk_id(),
-                title: "0.10 USDC to spend on x402".into(),
+                perk_id: hex::<16>(def["id"].as_str().unwrap()),
+                title: self.perk_field("title").as_str().unwrap().into(),
                 amount: PERK_AMOUNT,
                 max_claims,
-                expires_at,
+                expires_at: self.perk_expires_at(),
+                sponsor: s.sponsor,
             }
             .data(),
             private_tickets::accounts::CreatePerk {
-                sponsor: s.sponsor.pubkey(),
+                payer: s.payer.pubkey(),
                 event: self.event_pda("A"),
                 perk: s.perk,
                 mint: s.mint,
@@ -761,12 +788,13 @@ impl Env {
         )
     }
 
-    /// Perk on event A, vault funded for `max_claims`, expiring in a day.
-    fn create_perk(&mut self, max_claims: u32) -> PerkSetup {
-        let s = self.perk_tokens(PERK_AMOUNT * max_claims as u64);
-        let ix = self.ix_create_perk(&s, s.vault, max_claims, T0 + 86_400);
-        let sponsor = s.sponsor.insecure_clone();
-        self.send(&[ix], &sponsor, &[&sponsor]).expect("create perk");
+    /// Perk `name` on event A, its vault funded for all its claims.
+    fn create_perk(&mut self, name: &'static str) -> PerkSetup {
+        let max = self.cases["perk"]["perks"][name]["max_claims"].as_u64().unwrap();
+        let s = self.perk_tokens(name, PERK_AMOUNT * max);
+        let ix = self.ix_create_perk(&s, s.vault, s.max_claims);
+        let payer = s.payer.insecure_clone();
+        self.send(&[ix], &payer, &[&payer]).expect("create perk");
         s
     }
 
@@ -824,7 +852,7 @@ impl Env {
 fn perk_claim_pays_the_recipient_named_in_the_proof() {
     let mut env = Env::new(10);
     env.alice_at_the_party();
-    let s = env.create_perk(3);
+    let s = env.create_perk("P3");
     let meta = env.claim(&s, "alice_perk_R", "R").expect("claim");
     println!("claim_perk used {} compute units", meta.compute_units_consumed);
 
@@ -833,6 +861,9 @@ fn perk_claim_pays_the_recipient_named_in_the_proof() {
     assert_eq!(env.token_balance(&s.vault), 2 * PERK_AMOUNT);
     let perk = Perk::try_deserialize(&mut env.svm.get_account(&s.perk).unwrap().data.as_slice()).unwrap();
     assert_eq!((perk.claims, perk.max_claims, perk.event), (1, 3, env.event_pda("A")));
+    // The sponsor recorded is the one in the settings, not whoever paid for the record.
+    assert_eq!(perk.sponsor, s.sponsor);
+    assert_ne!(perk.sponsor, s.payer.pubkey());
     let p = env.proof("alice_perk_R");
     let claim_pda = Pubkey::find_program_address(&[PERK_CLAIM_SEED, s.perk.as_ref(), &p.nullifier], &private_tickets::id()).0;
     let claim = PerkClaim::try_deserialize(&mut env.svm.get_account(&claim_pda).unwrap().data.as_slice()).unwrap();
@@ -845,7 +876,7 @@ fn perk_claim_pays_the_recipient_named_in_the_proof() {
 fn second_claim_with_the_same_ticket_fails_even_to_another_wallet() {
     let mut env = Env::new(10);
     env.alice_at_the_party();
-    let s = env.create_perk(3);
+    let s = env.create_perk("P3");
     env.claim(&s, "alice_perk_R", "R").expect("first claim");
     expect_err(env.claim(&s, "alice_perk_R2", "R2"), "already in use");
 }
@@ -855,7 +886,7 @@ fn claim_without_check_in_fails() {
     let mut env = Env::new(10);
     env.alice_at_the_party();
     env.rsvp("A", &env.proof("carol_A")).expect("carol RSVPs but never comes");
-    let s = env.create_perk(3);
+    let s = env.create_perk("P3");
     expect_err(env.claim(&s, "carol_perk_R", "R"), "AccountNotInitialized");
 }
 
@@ -863,7 +894,7 @@ fn claim_without_check_in_fails() {
 fn relayer_cannot_redirect_the_payout() {
     let mut env = Env::new(10);
     env.alice_at_the_party();
-    let s = env.create_perk(3);
+    let s = env.create_perk("P3");
     // alice's proof names R; the relayer submits it with its own wallet X as recipient.
     let p = env.proof("alice_perk_R");
     let x = env.recipient("X");
@@ -876,7 +907,7 @@ fn relayer_cannot_redirect_the_payout() {
 fn payout_to_a_token_account_the_recipient_does_not_own_fails() {
     let mut env = Env::new(10);
     env.alice_at_the_party();
-    let s = env.create_perk(3);
+    let s = env.create_perk("P3");
     let p = env.proof("alice_perk_R");
     let x_token = env.token_account_for(&s, &env.recipient("X"));
     let ix = env.ix_claim(&s, &p, env.recipient("R"), x_token, s.vault);
@@ -887,7 +918,7 @@ fn payout_to_a_token_account_the_recipient_does_not_own_fails() {
 fn claim_from_another_vault_fails() {
     let mut env = Env::new(10);
     env.alice_at_the_party();
-    let s = env.create_perk(3);
+    let s = env.create_perk("P3");
     let other_vault = Pubkey::new_unique();
     env.put_token_account(other_vault, token_account_data(&s.mint, &s.perk, 10 * PERK_AMOUNT));
     let p = env.proof("alice_perk_R");
@@ -901,8 +932,8 @@ fn claim_from_another_vault_fails() {
 fn claim_after_expiry_fails() {
     let mut env = Env::new(10);
     env.alice_at_the_party();
-    let s = env.create_perk(3);
-    env.set_time(T0 + 86_400 + 1);
+    let s = env.create_perk("P3");
+    env.set_time(env.perk_expires_at() + 1);
     expect_err(env.claim(&s, "alice_perk_R", "R"), "PerkExpired");
 }
 
@@ -911,28 +942,40 @@ fn claim_when_all_are_taken_fails() {
     let mut env = Env::new(10);
     env.alice_at_the_party();
     env.rsvp_and_check_in("carol");
-    let s = env.create_perk(1);
-    env.claim(&s, "alice_perk_R", "R").expect("the only claim");
-    expect_err(env.claim(&s, "carol_perk_R", "R"), "PerkExhausted");
+    let s = env.create_perk("P1");
+    env.claim(&s, "alice_perk1_R", "R").expect("the only claim");
+    expect_err(env.claim(&s, "carol_perk1_R", "R"), "PerkExhausted");
 }
 
 #[test]
 fn create_perk_with_an_underfunded_vault_fails() {
     let mut env = Env::new(10);
-    let s = env.perk_tokens(PERK_AMOUNT * 3 - 1);
-    let ix = env.ix_create_perk(&s, s.vault, 3, T0 + 86_400);
-    let sponsor = s.sponsor.insecure_clone();
-    expect_err(env.send(&[ix], &sponsor, &[&sponsor]), "VaultUnderfunded");
+    let s = env.perk_tokens("P3", PERK_AMOUNT * 3 - 1);
+    let ix = env.ix_create_perk(&s, s.vault, 3);
+    let payer = s.payer.insecure_clone();
+    expect_err(env.send(&[ix], &payer, &[&payer]), "VaultUnderfunded");
 }
 
 #[test]
 fn create_perk_with_a_vault_that_is_not_the_perks_fails() {
     let mut env = Env::new(10);
-    let s = env.perk_tokens(0);
-    // Funded, but owned by the sponsor instead of the perk: the sponsor could take it back.
-    let sponsor_vault = ata(&s.sponsor.pubkey(), &s.mint);
-    env.put_token_account(sponsor_vault, token_account_data(&s.mint, &s.sponsor.pubkey(), 10 * PERK_AMOUNT));
-    let ix = env.ix_create_perk(&s, sponsor_vault, 3, T0 + 86_400);
-    let sponsor = s.sponsor.insecure_clone();
-    expect_err(env.send(&[ix], &sponsor, &[&sponsor]), "InvalidTokenAccount");
+    let s = env.perk_tokens("P3", 0);
+    // Funded, but owned by someone else instead of the perk: they could take it back.
+    let other = Keypair::new().pubkey();
+    let other_vault = ata(&other, &s.mint);
+    env.put_token_account(other_vault, token_account_data(&s.mint, &other, 10 * PERK_AMOUNT));
+    let ix = env.ix_create_perk(&s, other_vault, 3);
+    let payer = s.payer.insecure_clone();
+    expect_err(env.send(&[ix], &payer, &[&payer]), "InvalidTokenAccount");
+}
+
+#[test]
+fn create_perk_with_settings_that_dont_match_its_id_fails() {
+    let mut env = Env::new(10);
+    // The sponsor funded P3's vault for 3 claims; a front-runner tries to write the record with
+    // other settings (5 claims) under the same ID: refused.
+    let s = env.perk_tokens("P3", PERK_AMOUNT * 5);
+    let ix = env.ix_create_perk(&s, s.vault, 5);
+    let payer = s.payer.insecure_clone();
+    expect_err(env.send(&[ix], &payer, &[&payer]), "InvalidPerkId");
 }
