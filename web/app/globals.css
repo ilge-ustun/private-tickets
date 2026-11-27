@@ -346,3 +346,13 @@ details.import textarea { margin: 8px 0; }
 .role { display: flex; flex-direction: column; gap: 8px; margin: 0; }
 .role h2 { font-size: 1.6rem; }
 .role p { margin: 0; flex: 1; }
+
+/* Tabs (sponsor: how to pay) and the Pollar card */
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 14px; }
+.tabs .tab {
+  min-height: 40px; padding: 0 14px; border-radius: 10px; font-family: var(--body); font-stretch: 100%;
+  font-variation-settings: normal; text-transform: none; letter-spacing: 0; font-weight: 600; font-size: 0.92rem;
+  background: transparent; color: var(--muted); border: 1px solid var(--line-strong);
+}
+.tabs .tab.on { background: var(--action-bg); color: var(--action-text); border-color: var(--action-bg); }
+.pollar-box { display: flex; flex-direction: column; gap: 10px; }

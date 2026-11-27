@@ -3,6 +3,7 @@
 // claims once, anonymously, to a fresh wallet kept in their browser, and can spend it on x402
 // items (here: the event's slides) without SOL or an account.
 import { useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import type { Identity } from "@semaphore-protocol/identity";
 import {
@@ -30,6 +31,12 @@ type Perk = PerkAccount & { address: PublicKey };
 type Claim = PerkClaimAccount & { address: PublicKey };
 
 const USDC_FAUCET = "https://faucet.circle.com";
+
+// Pollar's SDK loads only when a sponsor opens the Pollar option.
+const PollarFunding = dynamic(() => import("@/components/pollar-funding"), {
+  ssr: false,
+  loading: () => <p className="muted">Loading Pollar…</p>,
+});
 const toBase = (s: string) => BigInt(Math.round(Number(s) * 1e6));
 
 // ---------------------------------------------------------------- sponsor
@@ -42,6 +49,7 @@ export function SponsorPerks({ eventPk, ev }: { eventPk: PublicKey; ev: EventAcc
   const [form, setForm] = useState({ title: "Spend it on x402", amount: "0.10", count: String(Math.min(ev.capacity, 20)), days: "7" });
   const [status, setStatus] = useState<StatusT>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [method, setMethod] = useState<"pollar" | "key">("pollar");
 
   const load = useCallback(async () => {
     const list = await perksByEvent(eventPk);
@@ -151,61 +159,77 @@ export function SponsorPerks({ eventPk, ev }: { eventPk: PublicKey; ev: EventAcc
 
       {!showCreate ? (
         <p>
-          <button
-            type="button"
-            className="secondary small"
-            onClick={() => {
-              setSponsor(loadOrCreateKeypair("sponsor"));
-              setShowCreate(true);
-            }}
-          >
+          <button type="button" className="secondary small" onClick={() => setShowCreate(true)}>
             Fund a perk
           </button>
         </p>
       ) : (
-        sponsor && (
-          <>
-            <KeyCard title="Sponsor key" keypair={sponsor} purpose="It pays the perk's USDC and the account rent." minSol={0.02} />
-            <p className="hint">
-              USDC: <strong>{usdcBal === null ? "…" : usdc(usdcBal)}</strong>. Get devnet USDC at{" "}
-              <a href={USDC_FAUCET} target="_blank" rel="noreferrer">
-                faucet.circle.com
-              </a>{" "}
-              (choose Solana Devnet) for <code>{short(sponsor.publicKey.toBase58(), 6)}</code>{" "}
-              <CopyButton text={sponsor.publicKey.toBase58()} />
-            </p>
-            <form onSubmit={create} className="grid2">
-              <label>
-                Title
-                <input value={form.title} maxLength={64} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-              </label>
-              <label>
-                USDC per attendee
-                <input value={form.amount} inputMode="decimal" onChange={(e) => setForm({ ...form, amount: e.target.value })} />
-              </label>
-              <label>
-                For how many attendees
-                <input value={form.count} inputMode="numeric" onChange={(e) => setForm({ ...form, count: e.target.value })} />
-              </label>
-              <label>
-                Valid for (days)
-                <input value={form.days} inputMode="numeric" onChange={(e) => setForm({ ...form, days: e.target.value })} />
-              </label>
-              <div>
-                <button type="submit" disabled={status?.kind === "busy"}>
-                  Fund {(() => {
-                    try {
-                      return usdc(toBase(form.amount) * BigInt(Number(form.count) || 0));
-                    } catch {
-                      return "…";
-                    }
-                  })()}{" "}
-                  USDC
-                </button>
-              </div>
-            </form>
-          </>
-        )
+        <>
+          <div className="tabs" role="tablist" aria-label="How to pay">
+            <button type="button" role="tab" aria-selected={method === "pollar"} className={method === "pollar" ? "tab on" : "tab"} onClick={() => setMethod("pollar")}>
+              With Pollar (Google)
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={method === "key"}
+              className={method === "key" ? "tab on" : "tab"}
+              onClick={() => {
+                setSponsor(loadOrCreateKeypair("sponsor"));
+                setMethod("key");
+              }}
+            >
+              With a key in this browser
+            </button>
+          </div>
+          {method === "pollar" ? (
+            <PollarFunding eventPk={eventPk} ev={ev} onDone={() => load()} />
+          ) : (
+            sponsor && (
+              <>
+                <KeyCard title="Sponsor key" keypair={sponsor} purpose="It pays the perk's USDC and the account rent." minSol={0.02} />
+                <p className="hint">
+                  USDC: <strong>{usdcBal === null ? "…" : usdc(usdcBal)}</strong>. Get devnet USDC at{" "}
+                  <a href={USDC_FAUCET} target="_blank" rel="noreferrer">
+                    faucet.circle.com
+                  </a>{" "}
+                  (choose Solana Devnet) for <code>{short(sponsor.publicKey.toBase58(), 6)}</code>{" "}
+                  <CopyButton text={sponsor.publicKey.toBase58()} />
+                </p>
+                <form onSubmit={create} className="grid2">
+                  <label>
+                    Title
+                    <input value={form.title} maxLength={64} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+                  </label>
+                  <label>
+                    USDC per attendee
+                    <input value={form.amount} inputMode="decimal" onChange={(e) => setForm({ ...form, amount: e.target.value })} />
+                  </label>
+                  <label>
+                    For how many attendees
+                    <input value={form.count} inputMode="numeric" onChange={(e) => setForm({ ...form, count: e.target.value })} />
+                  </label>
+                  <label>
+                    Valid for (days)
+                    <input value={form.days} inputMode="numeric" onChange={(e) => setForm({ ...form, days: e.target.value })} />
+                  </label>
+                  <div>
+                    <button type="submit" disabled={status?.kind === "busy"}>
+                      Fund {(() => {
+                        try {
+                          return usdc(toBase(form.amount) * BigInt(Number(form.count) || 0));
+                        } catch {
+                          return "…";
+                        }
+                      })()}{" "}
+                      USDC
+                    </button>
+                  </div>
+                </form>
+              </>
+            )
+          )}
+        </>
       )}
       <Status s={status} />
     </Card>
