@@ -25,14 +25,16 @@ export function MainNav() {
 
 /** The ticket glyph: a stub with a perforation. */
 export function TicketGlyph({ size = 26 }: { size?: number }) {
+  // The Admit One mark: a ticket whose stub says 1 (one per member) and whose name line is blacked out.
   return (
-    <svg className="brand-glyph" width={size} height={(size * 18) / 26} viewBox="0 0 26 18" fill="none" aria-hidden="true">
-      <path
-        d="M1 3a2 2 0 0 1 2-2h20a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2v-3a3 3 0 0 0 0-6V3Z"
-        stroke="currentColor"
-        strokeWidth="1.6"
-      />
-      <path d="M17 2v14" stroke="currentColor" strokeWidth="1.6" strokeDasharray="2 2" />
+    <svg className="brand-glyph" width={size} height={(size * 40) / 54} viewBox="5 12 54 40" aria-hidden="true">
+      <path fill="currentColor" fillRule="evenodd" d={MARK} />
     </svg>
   );
 }
+
+export const MARK =
+  "M9 12H55A4 4 0 0 1 59 16V26A6 6 0 0 0 59 38V48A4 4 0 0 1 55 52H9A4 4 0 0 1 5 48V38A6 6 0 0 0 5 26V16A4 4 0 0 1 9 12Z" +
+  "M16 20H20.2V44H16V27.4L13.4 29.1V25Z" +
+  "M25 18h2v3h-2zM25 24h2v3h-2zM25 30h2v3h-2zM25 36h2v3h-2zM25 42h2v3h-2z" +
+  "M32 21H50V24H32ZM32 28H50V36H32ZM32 40H43V43H32Z";

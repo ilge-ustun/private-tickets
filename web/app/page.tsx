@@ -8,7 +8,7 @@ export default function Home() {
         <h1>
           Show up.
           <br />
-          <span>Stay anonymous.</span>
+          <span>Stay unlisted.</span>
         </h1>
         <p className="lead">
           Members of a community get one anonymous ticket per event. A zero-knowledge proof, built in your browser, shows

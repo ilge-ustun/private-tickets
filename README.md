@@ -1,9 +1,12 @@
 <p align="center">
-  <img src="docs/banner.jpg" alt="Private Tickets: show up, stay anonymous. Zero-knowledge event tickets on Solana." width="100%">
+  <img src="docs/banner.jpg" alt="Admit One: show up, stay unlisted. Anonymous event tickets on Solana." width="100%">
 </p>
 
+<h1 align="center">Admit One</h1>
+
 <p align="center">
-  <b>Members of a community get one anonymous ticket per event.</b><br>
+  <b>Show up. Stay unlisted.</b><br>
+  Members of a community get one anonymous ticket per event.<br>
   The door can't be fooled, sponsors get attendance numbers they can recount from the chain,<br>
   and nobody, not even the organizer, learns which member came.
 </p>
@@ -49,7 +52,7 @@ Today you pick two: privacy, or tickets and numbers you can trust.
 
 ## What it does
 
-Private Tickets gives you all three. A member proves *"I'm one of this group's members, and this is my
+**Admit One** gives you all three. A member proves *"I'm one of this group's members, and this is my
 only ticket for this event"* with a zero-knowledge proof made in their browser. Solana checks the proof
 and records the ticket, without ever learning which member it belongs to.
 
@@ -95,8 +98,8 @@ _(link added at submission: 2 minutes, recorded on the live devnet app)_
 ## Try it
 
 **Just look (1 minute, nothing to set up).** Open the
-[sponsor view of the demo event](https://private-tickets.vercel.app/sponsor/CWgXdTAXiVGCcYy6DdC8PW3M1t543KTXHBHr3MQF9r4M) (8 members, 7 RSVPs,
-5 check-ins, all on devnet). Every number there is read from Solana in your browser:
+[sponsor view of the demo event](https://private-tickets.vercel.app/sponsor/CWgXdTAXiVGCcYy6DdC8PW3M1t543KTXHBHr3MQF9r4M) (real RSVPs and check-ins,
+all on devnet). Every number there is read from Solana in your browser:
 the counters, a recount of every ticket, the group root rebuilt from its members, the perks and their
 claims.
 
@@ -215,7 +218,7 @@ Every number is read from Solana in the sponsor's browser, nothing from our serv
 recount of every marker (4 checks), the group root rebuilt from the stored commitments, and who can still
 upgrade the program.
 
-<p align="center"><img src="docs/sponsor.jpg" alt="Sponsor view of the demo event: 7 going, 5 checked in, 71% showed up, and a recount from the chain with all checks passing" width="80%"></p>
+<p align="center"><img src="docs/sponsor.jpg" alt="Sponsor view of the demo event: going, checked in and showed-up numbers, and a recount from the chain with all checks passing" width="80%"></p>
 
 ### 4. Sponsors fund a perk with Pollar
 
@@ -455,6 +458,9 @@ npm run dev -w web
 | [`supabase`](supabase) | the `join` and `relay` Edge Functions and the migrations |
 | [`web`](web) | the Next.js app (member, issuer, host, door and sponsor pages) |
 | [`scripts`](scripts) | devnet smoke tests, fixtures, funding helpers |
+
+The project started as "Private Tickets", so the repository, the program (`private_tickets`) and the first
+URL (private-tickets.vercel.app) keep that name.
 
 ## How it was built
 <!-- Edit this in your own words before submitting. -->

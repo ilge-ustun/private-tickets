@@ -11,8 +11,8 @@ const body = Inter({ subsets: ["latin"], variable: "--font-body", display: "swap
 const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono", display: "swap" });
 
 export const metadata: Metadata = {
-  title: "Private Tickets on Solana",
-  description: "Anonymous event tickets for community members, verified on Solana.",
+  title: "Admit One · Show up. Stay unlisted.",
+  description: "One anonymous ticket per member per event: a zero-knowledge proof checked on Solana, a door that can't be fooled, and attendance numbers without names.",
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#0f0e13" };
 
@@ -22,9 +22,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`${display.variable} ${body.variable} ${mono.variable}`}>
       <body>
         <header className="top">
-          <Link href="/" className="brand" aria-label="Private Tickets on Solana, home">
+          <Link href="/" className="brand" aria-label="Admit One, home">
             <TicketGlyph />
-            <span className="brand-name">Private Tickets</span>
+            <span className="brand-name">Admit One</span>
             <span className="brand-chain">on Solana</span>
           </Link>
           <MainNav />

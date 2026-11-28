@@ -163,7 +163,7 @@ export default function DoorPage() {
       try {
         t = decodeTicketCode(bytes);
       } catch {
-        return setResult({ ok: false, title: "Not a ticket", text: "This QR isn't a Private Tickets code." });
+        return setResult({ ok: false, title: "Not a ticket", text: "This QR isn't an Admit One ticket." });
       }
       const nul = toHex(t.nullifier);
       const seen = recent.current.get(nul);
