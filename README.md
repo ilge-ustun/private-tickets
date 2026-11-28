@@ -76,7 +76,7 @@ flowchart TB
   D["<b>4 · Host</b><br/>creates an event and opens the door screen"]
   E["<b>5 · Member</b><br/>RSVPs with one tap: a zero-knowledge proof in about 1 s"]
   F["<b>6 · Door</b><br/>scans the member's ticket code: ADMITTED"]
-  G["<b>7 · Sponsor</b><br/>recounts attendance from Solana, funds a USDC perk<br/>with a Google login via Pollar"]
+  G["<b>7 · Sponsor</b><br/>recounts attendance from Solana; with a Google login via Pollar,<br/>tops up with local money and funds a USDC perk"]
   H["<b>8 · Member</b><br/>claims the perk anonymously and spends it with x402"]
   A --> B --> C --> D --> E --> F --> G --> H
   classDef issuer fill:#cfe0ff,stroke:#5b7fbf,color:#111
@@ -343,10 +343,11 @@ erDiagram
 
 ## Sponsor technology
 
-### Pollar: sponsors fund perks without crypto (built during the hackathon)
+### Pollar: sponsors fund perks without a crypto wallet (built during the hackathon)
 
 Sponsors are local businesses and brands, not crypto users. With Pollar a sponsor **signs in with Google,
-gets a Solana wallet and pays in USDC**, with no extension, no seed phrase and no SOL for fees.
+gets a Solana wallet, tops it up with local money and pays in USDC** (digital dollars), with no extension,
+no seed phrase and no SOL for fees.
 
 - **Packages:** `@pollar/react` and `@pollar/core` 0.12.0 (the Pollar SDK path).
 - **Code:** [`web/components/pollar-funding.tsx`](web/components/pollar-funding.tsx), loaded only when a
@@ -359,6 +360,11 @@ gets a Solana wallet and pays in USDC**, with no extension, no seed phrase and n
     owner is a PDA, off the curve) and **pays the network fee from the app's credits**.
   - The page waits until the vault shows the payment, then asks the relayer to write the perk record. If
     that step fails, a retry button writes it again without a second payment.
+  - **Top up with local money:** `openRampModal()` opens Pollar's ramp. The sponsor picks a country and
+    pays by bank transfer or PIX through Pollar's partners; the USDC lands on Solana (Pollar adds a Circle
+    CCTP bridge leg when a provider settles on another chain). After a top-up the page watches the balance.
+    **Tested end to end in test mode:** a transfer in Argentine pesos to Pollar's sandbox bank arrived as
+    USDC in the sponsor's wallet on Solana devnet.
 - **Why the relayer writes the record:** a Pollar wallet sends payments; it doesn't sign arbitrary
   program instructions. That's safe here because the **perk's ID is a hash of all its settings** (event,
   sponsor, mint, amount, number of attendees, expiry, title), and the vault belongs to the perk's address.
@@ -368,8 +374,10 @@ gets a Solana wallet and pays in USDC**, with no extension, no seed phrase and n
   [`relay` → `perk_create`](supabase/functions/relay/index.ts))
 - **Setup:** a Pollar app in Test mode (Solana devnet), Solana and embedded wallets enabled, the
   production and preview domains as allowed origins, and `NEXT_PUBLIC_POLLAR_PUBLISHABLE_KEY` in Vercel.
+  For top-ups: *Cash in and out* turned on, *Buy* enabled for the routes that end in USDC on Solana
+  (Argentina and Colombia bank transfer, Brazil PIX), and the site as the return URL after identity checks.
   The secret key is never used by the app. The content security policy allows only Pollar's API and
-  Turnkey's auth proxy, which Pollar's wallets use.
+  Turnkey's auth proxy, which Pollar's wallets use, plus HTTPS frames for the ramp's identity check.
 - Crypto-native sponsors can still pay from a key in their browser (the second tab).
 
 ### Supabase: relayer and join list
@@ -419,6 +427,8 @@ fresh wallet pays 0.01 USDC and never needs SOL.
   the app makes a fresh one for every claim. Unclaimed USDC stays in the vault (no refund instruction yet).
 - **Demo keys.** Issuer and host keys live in the browser and need devnet SOL; production would use real
   wallets or Pollar.
+- **Top-ups are test money.** In test mode the ramp pays into Pollar's sandbox bank; real corridors also
+  ask the sponsor to pass the provider's identity check.
 - **Limits:** 1,024 members per group (tree depth 10); relayer caps per event and per day.
 
 ## Built before and during the hackathon
@@ -429,8 +439,9 @@ Pre-building was allowed for Solana projects, with at least one feature added du
   the Supabase relayer, the web app and its design, the door that scans guests, the sponsor view, x402
   perks, and groundwork for Pollar (`create_perk` with settings-derived IDs, the relay's `perk_create`).
 - **During the hackathon (27–29 Nov):** **Pollar sponsor funding**: Google sign-in, an embedded Solana
-  wallet, a sponsored USDC payment straight into the perk's vault, and the relayer writing the perk
-  record; deployed to devnet together with the groundwork above.
+  wallet, a top-up with local money through Pollar's ramp, a sponsored USDC payment straight into the
+  perk's vault, and the relayer writing the perk record; deployed to devnet together with the groundwork
+  above.
 - **Also during the hackathon:** **group names** on-chain (`set_group_name` and a `GroupInfo` account
   that only the issuer can write), shown on invites, events and the sponsor view; the **Admit One** name
   and design; this README and the demo video.
