@@ -231,6 +231,8 @@ sequenceDiagram
   participant P as Solana program
   S->>PL: Sign in with Google
   PL-->>S: Solana wallet (embedded, no seed phrase, no SOL)
+  S->>PL: Top up with local money (bank transfer or PIX)
+  PL-->>S: USDC on Solana (via Pollar's partners and a CCTP bridge)
   S->>S: perk ID = keccak(all settings), perk address = PDA(perk ID)
   S->>PL: sendPayment(USDC, amount × attendees, to the perk)
   PL->>V: USDC transfer, network fee paid by Pollar
