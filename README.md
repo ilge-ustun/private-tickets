@@ -61,7 +61,7 @@ and records the ticket, without ever learning which member it belongs to.
 | **Member** | Creates an identity in the browser, redeems an invite, RSVPs with one tap, shows a ticket code at the door, claims sponsor perks | Their name, their wallet, which member they are |
 | **Issuer** | Runs the group: sends one-time invite links, admits members | Sees who asked to join, never what members do afterwards |
 | **Host** | Creates events, turns a phone or laptop into **the door** that scans tickets | — |
-| **Sponsor** | Recounts attendance from the chain, funds a **USDC perk** for people who came, with a **Google login via Pollar** | — |
+| **Sponsor** | Recounts attendance from the chain, funds a **USDC perk** for people who came: with a **Google login via Pollar** (no crypto wallet needed), or from their own Solana key | — |
 
 **No attendee ever needs a wallet, SOL or a crypto app.** A relayer submits every proof and pays every
 fee. It can refuse to send, but it can't forge or change a proof: the program checks it.
@@ -380,7 +380,8 @@ no seed phrase and no SOL for fees.
   (Argentina and Colombia bank transfer, Brazil PIX), and the site as the return URL after identity checks.
   The secret key is never used by the app. The content security policy allows only Pollar's API and
   Turnkey's auth proxy, which Pollar's wallets use, plus HTTPS frames for the ramp's identity check.
-- Crypto-native sponsors can still pay from a key in their browser (the second tab).
+- **Two ways to pay.** The *With Pollar (Google)* tab needs no crypto wallet. The *With a key in this browser*
+  tab is for crypto-native sponsors who pay from their own Solana key; it writes the perk record itself.
 
 ### Supabase: relayer and join list
 
