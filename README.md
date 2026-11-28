@@ -48,7 +48,7 @@ Overall on Solana**, **Best Solana app powered by Pollar**, **Best Solana app us
 - [Under the hood](#under-the-hood)
   - [The zero-knowledge proof, exactly](#the-zero-knowledge-proof-exactly) · [On-chain accounts](#on-chain-accounts) · [What the program refuses](#what-the-program-refuses)
 - [Sponsor technology](#sponsor-technology): [Pollar](#pollar-sponsors-fund-perks-without-a-crypto-wallet-built-during-the-hackathon) · [Supabase](#supabase-relayer-and-join-list) · [x402](#x402-micropayments)
-- [Try it](#try-it) · [Why Solana](#why-solana) · [Honest limits](#honest-limits)
+- [Try it](#try-it) · [Why Solana](#why-solana) · [Honest limits](#honest-limits) · [Costs and the path to mainnet](#costs-and-the-path-to-mainnet)
 - [Built before and during the hackathon](#built-before-and-during-the-hackathon) · [Numbers](#numbers) · [Run it yourself](#run-it-yourself)
 
 </details>
@@ -127,7 +127,7 @@ Each role has a color, in the picture above, in the app's screenshots and in the
 </table>
 
 1. **Opens a one-time invite** from the group's issuer and taps *Create identity*: a secret that never leaves
-   the phone. Only its public fingerprint (a *commitment*) goes to the issuer.
+   the phone. Only a public fingerprint (a *commitment*) goes to the issuer, and it's different for every group.
 2. **RSVPs with one tap.** The phone proves *"I'm a member, and this is my only ticket"* in about a second.
    No wallet, no SOL, no app to install.
 3. **Shows the ticket code at the door.** It changes every 15 seconds, so a screenshot expires.
@@ -135,6 +135,8 @@ Each role has a color, in the picture above, in the app's screenshots and in the
    micropayments.
 
 Two events can't be linked: each event gets a different ticket number (nullifier) for the same member.
+Two groups can't be linked either: one backed-up secret gives the member an unrelated commitment in each
+group, so nobody can match two groups' member lists (which are public on-chain) to find the same person.
 
 ### Issuer
 
@@ -328,7 +330,7 @@ sequenceDiagram
 | **Issuer** | who asked to join (their commitment and invite) | which member RSVPs, comes or claims |
 | **Relayer** (Supabase) | proofs, plus the IP address and timing of requests | which member sent them |
 | **Door** | a ticket code: a proof and the ticket's nullifier | which member of the group it is |
-| **Sponsor and anyone reading Solana** | counts, nullifiers, claims, the wallets perks went to | which member is behind a ticket, or that two tickets for two events are the same person |
+| **Sponsor and anyone reading Solana** | counts, nullifiers, claims, the wallets perks went to, each group's commitments | which member is behind a ticket, that two tickets for two events are the same person, or that two groups share a member |
 
 </details>
 
@@ -537,13 +539,24 @@ claims.
 - **Not a verified build.** The program carries a security.txt (how to report a problem: [SECURITY.md](SECURITY.md)),
   but nobody has checked that the deployed binary matches this repo; that needs a reproducible Docker build.
 - **Anonymity = the group.** In a small group, or right after one person joins, timing can narrow down who
-  did what. Tickets are only as honest as the issuer: one commitment per real person is the issuer's job
-  (fake members would show up as extra commitments, which anyone can count).
-- **The issuer posts the group root.** Anyone can rebuild it from the stored commitments; the sponsor view
-  does this with one button.
+  did what.
+- **Numbers are only as honest as the issuer.** The proofs stop *members* from cheating, not the
+  organizer. The issuer decides who is a member (one commitment per real person is their job) and posts the
+  group's root itself: the program stores it but doesn't recompute it from the commitments. So an issuer who
+  also runs the door could add made-up members, or post a root that doesn't match the list, check those
+  tickets in, and then restore the honest list. The sponsor view's *rebuild the root* check covers only the
+  current root, so it would still pass. Every change is in the group's public transaction history, but the
+  app doesn't replay it yet. Fixes for mainnet are [below](#costs-and-the-path-to-mainnet).
+- **Anyone can create an event for any group.** The program doesn't ask the issuer, so a stranger could
+  post a fake event that names a real group. Members should only trust event links from their organizer.
+- **The relayer's daily budget is shared.** Its caps are per event and per day, and an event's cap is the
+  capacity its host chose. Someone with their own large group could spend a whole day's budget and pause
+  every event until midnight UTC.
 - **Infrastructure sees metadata.** The relayer and the hosting platforms see IP addresses and the timing
   of requests, though not who you are.
-- **One identity per browser.** It lives in `localStorage`; back it up (export) or lose your tickets.
+- **One secret per browser.** It lives in `localStorage`; back it up or lose your tickets. Members who
+  joined a group before per-group identities (28 Nov) keep their first commitment in that group, so their
+  tickets still work; every group they join from now on gets its own.
 - **A live ticket code is a bearer credential.** It changes every 15 s and expires after about 90 s, and a
   ticket gets in once, but a member could relay a live code to a friend in real time. The door needs internet.
 - **Perk claims are public.** A claim links the anonymous ticket (not the person) to the recipient wallet;
@@ -553,6 +566,39 @@ claims.
 - **Top-ups are test money.** In test mode the ramp pays into Pollar's sandbox bank; real corridors also
   ask the sponsor to pass the provider's identity check.
 - **Limits:** 1,024 members per group (tree depth 10); relayer caps per event and per day.
+
+</details>
+
+<a name="costs-and-the-path-to-mainnet"></a>
+<details open>
+<summary><h2>Costs and the path to mainnet</h2></summary>
+
+On devnet the relayer pays every attendee's costs. Most of it is rent for accounts that stay on-chain,
+because a used ticket number has to stay recorded for good:
+
+| Per attendee, paid by the relayer | Account | SOL |
+|---|---|---|
+| RSVP | ticket marker (81 bytes) | 0.00145 |
+| Check-in | check-in marker (81 bytes) | 0.00145 |
+| Perk claim | claim record (112 bytes) + the recipient's USDC account | 0.00167 + 0.00204 |
+| Fees | 3 transactions | ~0.00002 |
+| **Total** | | **~0.0066** |
+
+The organizers pay once: about 0.235 SOL for a group of up to 1,024 members (the issuer), about 0.003 SOL
+per event (the host), and the perk's accounts (the sponsor). For a small perk, the recipient's token account
+can cost more than the perk itself.
+
+What changes for mainnet:
+
+- **Cheaper tickets:** keep ticket markers and claim records as compressed accounts (ZK Compression),
+  which keep the same "each ticket number only once" rule at a fraction of the rent.
+- **Who pays:** each host or sponsor prepays a fee pool for their event, and the relayer spends only from
+  that pool, with a budget per group instead of one shared daily budget.
+- **Numbers sponsors don't have to take on trust:** compute the group's root on-chain (Solana's Poseidon
+  syscall), store each ticket's root in its marker, let only hosts the issuer approved create events, and
+  keep the issuer and the door in different hands.
+- **Money:** return unclaimed perk funds to the sponsor after the perk expires.
+- **Trust in the binary:** a verified, reproducible build, and an upgrade authority held by a multisig.
 
 </details>
 
@@ -573,6 +619,8 @@ Pre-building was allowed for Solana projects, with at least one feature added du
 - **Also during the hackathon:** **group names** on-chain (`set_group_name` and a `GroupInfo` account
   that only the issuer can write), shown on invites, events and the sponsor view; the **Admit One** name
   and design; this README and the demo video.
+- **After an outside review (28 Nov):** **per-group identities**, so the same member has unrelated
+  commitments in different groups; the new honest limits and the costs section above.
 
 The git history shows the timeline.
 
@@ -588,7 +636,7 @@ The git history shows the timeline.
 | Check-in (Ed25519 + proof) | ~104k CU, 937-byte transaction (limit 1,232) |
 | Perk claim (proof + SPL transfer) | ~107k CU |
 | Proof in the browser | ~0.5 s on a laptop; 0.99 s (RSVP) and 1.13 s (check-in) on an iPhone SE 2nd gen |
-| Tests | 41 program tests on LiteSVM + 12 unit tests (Rust), 27 protocol tests (TypeScript), browser end-to-end runs |
+| Tests | 41 program tests on LiteSVM + 12 unit tests (Rust), 31 protocol tests (TypeScript), browser end-to-end runs |
 
 </details>
 
@@ -599,7 +647,7 @@ The git history shows the timeline.
 <details>
 <summary>Toolchain, commands and the repository map</summary>
 
-Pinned toolchain: Rust 1.99.1 (`rust-toolchain.toml`), Agave 4.4.1, Anchor 1.2.2, Node 24.
+Pinned toolchain: Rust 1.99.1 (`rust-toolchain.toml`), Agave 4.4.1, Anchor 1.2.2, Node 24 with npm 11 (older npm rejects the lockfile).
 
 ```bash
 source scripts/env.sh                 # puts solana/anchor on PATH for this shell
