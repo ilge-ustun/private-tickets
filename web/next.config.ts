@@ -23,6 +23,8 @@ const csp = [
   "worker-src 'self' blob:",
   `connect-src 'self' ${connect.join(" ")}`,
   "img-src 'self' data: blob: https://pollar.xyz https://www.pollar.xyz",
+  // Pollar's ramp widget shows the provider's identity check (KYC) in a frame.
+  "frame-src https:",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
   "object-src 'none'",

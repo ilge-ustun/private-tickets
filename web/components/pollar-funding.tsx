@@ -148,15 +148,19 @@ function Funding({ eventPk, ev, onDone }: { eventPk: PublicKey; ev: EventAccount
           Sign out
         </button>
       </p>
-      {balance !== null && balance < total && (
-        <p className="muted">
-          Top up this wallet with devnet USDC at{" "}
+      <div className="row" style={{ alignItems: "center" }}>
+        {/* Pollar's own ramp: local money (bank transfer, PIX) in, USDC on Solana out, through its providers. */}
+        <button type="button" className="secondary small" onClick={() => p.openRampModal()}>
+          Top up with local money
+        </button>
+        <span className="muted">
+          Bank transfer or PIX through Pollar&apos;s providers. On devnet you can also use test USDC from{" "}
           <a href="https://faucet.circle.com" target="_blank" rel="noreferrer">
             faucet.circle.com
-          </a>{" "}
-          (Solana Devnet).
-        </p>
-      )}
+          </a>
+          .
+        </span>
+      </div>
       <form onSubmit={fund} className="grid2">
         <label>
           Title
