@@ -3,7 +3,7 @@
 // this event, made at this time", and shows it as a QR. The door scans it, signs it with its own
 // key and checks the ticket in on Solana; this page sees that and turns into "You're in".
 // The QR names no person and no wallet. A screenshot stops working after window + 60 s.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import QRCode from "qrcode";
@@ -25,7 +25,7 @@ import {
 } from "@ptix/protocol";
 import { CopyButton, errMsg, short, Status, type StatusT } from "@/components/ui";
 import { connection, fetchEvent, fetchGroup, perksByEvent } from "@/lib/chain";
-import { loadIdentity, readValue, writeValue } from "@/lib/local";
+import { identityForGroup, loadIdentity, readValue, writeValue } from "@/lib/local";
 import { preloadArtifacts, proveMembership } from "@/lib/prove";
 import { saveTicketId } from "@/lib/ticket";
 
@@ -39,7 +39,7 @@ export default function ShowTicketPage() {
   const [eventPk, setEventPk] = useState<PublicKey | null>(null);
   const [ev, setEv] = useState<EventAccount | null>(null);
   const [group, setGroup] = useState<GroupAccount | null>(null);
-  const [identity, setIdentity] = useState<Identity | null>(null);
+  const [master, setMaster] = useState<Identity | null>(null);
   const [offset, setOffset] = useState<number | null>(null); // chain time − this device's time, seconds
   const [code, setCode] = useState<{ img: string; text: string; at: number; nullifier: string } | null>(null);
   const [done, setDone] = useState<Done | null>(null);
@@ -57,7 +57,7 @@ export default function ShowTicketPage() {
       return setLoadError("This isn't an event address.");
     }
     setEventPk(pk);
-    setIdentity(loadIdentity());
+    setMaster(loadIdentity());
     preloadArtifacts();
     perksByEvent(pk).then((l) => setPerkCount(l.length), () => {});
     (async () => {
@@ -72,6 +72,11 @@ export default function ShowTicketPage() {
     })().catch(() => setOffset(0));
   }, [params.id]);
 
+  // This browser's identity in this event's group (each group gets its own; see identityForGroup).
+  const identity = useMemo(
+    () => (master && ev && group ? identityForGroup(master, ev.group, group.commitments) : null),
+    [master, ev, group],
+  );
   const commitmentHex = identity ? toHex(bigIntToBytes32(identity.commitment)) : "";
   const isMember = !!group && !!identity && group.commitments.some((c) => toHex(c) === commitmentHex);
 

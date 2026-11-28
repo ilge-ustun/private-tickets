@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { PublicKey } from "@solana/web3.js";
@@ -10,7 +10,7 @@ import { AttendeePerks } from "@/components/perks";
 import { Ticket } from "@/components/ticket";
 import { explorerAddress, explorerTx } from "@/lib/config";
 import { connection, fetchEvent, fetchGroup } from "@/lib/chain";
-import { loadIdentity, readValue, writeValue } from "@/lib/local";
+import { identityForGroup, loadIdentity, readValue, writeValue } from "@/lib/local";
 import { preloadArtifacts, proveMembership } from "@/lib/prove";
 import { loadTicketId, saveTicketId } from "@/lib/ticket";
 import { callFunction } from "@/lib/supabase";
@@ -20,7 +20,7 @@ export default function EventPage() {
   const [eventPk, setEventPk] = useState<PublicKey | null>(null);
   const [ev, setEv] = useState<EventAccount | null>(null);
   const [group, setGroup] = useState<GroupAccount | null>(null);
-  const [identity, setIdentity] = useState<Identity | null>(null);
+  const [master, setMaster] = useState<Identity | null>(null);
   const [mySig, setMySig] = useState<string | null>(null);
   const [checkedIn, setCheckedIn] = useState<string | null>(null);
   const [provedIn, setProvedIn] = useState<string | null>(null);
@@ -48,7 +48,7 @@ export default function EventPage() {
   }, [params.id]);
 
   useEffect(() => {
-    setIdentity(loadIdentity());
+    setMaster(loadIdentity());
     setMySig(readValue(`ptix:rsvp:${params.id}`));
     setCheckedIn(readValue(`ptix:checkin:${params.id}`));
     load();
@@ -67,6 +67,11 @@ export default function EventPage() {
       .catch(() => {});
   }, [eventPk, mySig]);
 
+  // This browser's identity in this event's group (each group gets its own; see identityForGroup).
+  const identity = useMemo(
+    () => (master && ev && group ? identityForGroup(master, ev.group, group.commitments) : null),
+    [master, ev, group],
+  );
   const commitmentHex = identity ? toHex(bigIntToBytes32(identity.commitment)) : "";
   const isMember = !!group && !!identity && group.commitments.some((c) => toHex(c) === commitmentHex);
 

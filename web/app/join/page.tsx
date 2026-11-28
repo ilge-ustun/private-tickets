@@ -2,10 +2,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { PublicKey } from "@solana/web3.js";
 import { Identity } from "@semaphore-protocol/identity";
-import { bigIntToBytes32, decodeInvite, toHex, type Invite } from "@ptix/protocol";
+import { decodeInvite, toHex, type Invite } from "@ptix/protocol";
 import { CopyButton, errMsg, GroupName, short, Status, Step, type StatusT } from "@/components/ui";
 import { fetchGroup } from "@/lib/chain";
-import { addToList, forgetIdentity, loadIdentity, readList, saveIdentity } from "@/lib/local";
+import { addToList, commitmentHexOf, forgetIdentity, identityForGroup, loadIdentity, readList, saveIdentity } from "@/lib/local";
 import { callFunction, joinRequests } from "@/lib/supabase";
 
 const JOINED = "ptix:groups:joined";
@@ -33,7 +33,16 @@ export default function JoinPage() {
     setReady(true);
   }, []);
 
-  const commitmentHex = identity ? toHex(bigIntToBytes32(identity.commitment)) : "";
+  // The commitment this identity sends to the invite's group: each group gets its own (see identityForGroup).
+  const [inviteCommitment, setInviteCommitment] = useState("");
+  useEffect(() => {
+    setInviteCommitment("");
+    if (!identity || !invite) return;
+    fetchGroup(invite.group)
+      .then((g) => g.commitments)
+      .catch(() => [])
+      .then((known) => setInviteCommitment(commitmentHexOf(identityForGroup(identity, invite.group, known))));
+  }, [identity, invite]);
 
   const refreshMemberships = useCallback(async () => {
     if (!identity) return setMemberships([]);
@@ -42,14 +51,15 @@ export default function JoinPage() {
       groups.map(async (group): Promise<Membership> => {
         try {
           const g = await fetchGroup(new PublicKey(group));
-          return { group, state: g.commitments.some((c) => toHex(c) === commitmentHex) ? "member" : "pending" };
+          const mine = commitmentHexOf(identityForGroup(identity, group, g.commitments));
+          return { group, state: g.commitments.some((c) => toHex(c) === mine) ? "member" : "pending" };
         } catch {
           return { group, state: "missing" };
         }
       }),
     );
     setMemberships(out);
-  }, [identity, commitmentHex]);
+  }, [identity]);
 
   useEffect(() => {
     refreshMemberships();
@@ -81,17 +91,19 @@ export default function JoinPage() {
   };
 
   const redeem = async () => {
-    if (!identity || !invite) return;
+    if (!identity || !invite || !inviteCommitment) return;
     setStatus({ kind: "busy", text: "Sending your commitment to the issuer's list…" });
     try {
       const res = await callFunction("join", {
         group: invite.group.toBase58(),
         nonce: toHex(invite.nonce),
         sig: toHex(invite.sig),
-        commitment: commitmentHex,
+        commitment: inviteCommitment,
       });
-      // A 409 means the invite or this identity was already used; it's fine if the stored request is ours.
-      const ours = res.status === 409 && (await joinRequests(invite.group)).some((r) => r.commitment === commitmentHex);
+      // A 409 means the invite or this identity was already used; it's fine if the stored request is ours
+      // (also one sent before per-group identities, with the master commitment).
+      const mineHex = [inviteCommitment, commitmentHexOf(identity)];
+      const ours = res.status === 409 && (await joinRequests(invite.group)).some((r) => mineHex.includes(r.commitment));
       if (res.status === 200 || ours) {
         addToList(JOINED, invite.group.toBase58());
         history.replaceState(null, "", window.location.pathname);
@@ -119,17 +131,16 @@ export default function JoinPage() {
     <>
       <h1>Join a group</h1>
       <p className="lead">
-        Your identity is a secret kept in this browser. Only its <em>commitment</em>, a public fingerprint, is sent to
-        the issuer and later stored on-chain.
+        Your identity is a secret kept in this browser. Only a <em>commitment</em>, a public fingerprint, is sent to
+        the issuer and later stored on-chain. Every group gets a different one, so two groups can&apos;t compare their
+        member lists to find you.
       </p>
       <Status s={status} />
 
       <Step n={1} title="Create your identity" state={step1}>
         {identity ? (
           <>
-            <p>
-              Commitment: <code title={commitmentHex}>{short(commitmentHex, 8)}</code>
-            </p>
+            <p className="muted">Your identity is ready. One backup covers every group you join.</p>
             <div className="row">
               <button type="button" className="secondary small" onClick={() => setShowSecret((s) => !s)}>
                 {showSecret ? "Hide backup" : "Back up"}
@@ -174,8 +185,14 @@ export default function JoinPage() {
           <>
             <p>
               You&apos;re invited to <GroupName group={invite.group} />.
+              {inviteCommitment && (
+                <>
+                  {" "}
+                  Your commitment for this group: <code title={inviteCommitment}>{short(inviteCommitment, 8)}</code>
+                </>
+              )}
             </p>
-            <button type="button" onClick={redeem} disabled={!identity || status?.kind === "busy"}>
+            <button type="button" onClick={redeem} disabled={!identity || !inviteCommitment || status?.kind === "busy"}>
               Request to join
             </button>
             {!identity && <p className="muted">Create your identity first (step 1).</p>}

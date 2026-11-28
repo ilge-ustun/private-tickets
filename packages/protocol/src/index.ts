@@ -76,7 +76,7 @@ export const DOMAIN = {
   rsvp: "ptix:rsvp:v1",
   checkin: "ptix:checkin:v2",
   perk: "ptix:perk:v1",
-  perkScope: "ptix:perk-scope:v1",
+  groupIdentity: "ptix:identity:group:v1",
   door: "ptix:door:v2",
 } as const;
 
@@ -161,10 +161,15 @@ export function msgPerkRaw(perk: Uint8Array, recipient: Uint8Array): bigint {
   return keccakBig(utf8ToBytes(DOMAIN.perk), perk, recipient);
 }
 
-/** Scope of a member perk: keccak("ptix:perk-scope:v1" ‖ perk). */
-export function perkScopeRaw(perk: Uint8Array): bigint {
-  need(perk, 32, "perk");
-  return keccakBig(utf8ToBytes(DOMAIN.perkScope), perk);
+/**
+ * The private key of a member's identity in one group: keccak("ptix:identity:group:v1" ‖ master ‖ group).
+ * `master` is the 32-byte secret the member backs up. Every group gets an unrelated commitment, so two
+ * groups' member lists (public on-chain) can't be matched to find the same person in both.
+ */
+export function groupIdentityKey(master: Uint8Array, group: Uint8Array): Uint8Array {
+  if (master.length < 16) throw new Error("master secret is too short");
+  need(group, 32, "group");
+  return keccak_256(concatBytes(utf8ToBytes(DOMAIN.groupIdentity), master, group));
 }
 
 /** What the door signs when it scans a ticket: "ptix:door:v2" ‖ event ‖ nullifier ‖ unix time (i64 LE) = 84 bytes. */
