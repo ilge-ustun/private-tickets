@@ -34,6 +34,17 @@ function Funding({ eventPk, ev, onDone }: { eventPk: PublicKey; ev: EventAccount
     refresh();
   }, [refresh]);
 
+  const [watchUntil, setWatchUntil] = useState(0);
+  const topUp = () => {
+    p.openRampModal();
+    setWatchUntil(Date.now() + 15 * 60_000);
+  };
+  useEffect(() => {
+    if (!watchUntil) return;
+    const t = setInterval(() => (Date.now() > watchUntil ? setWatchUntil(0) : refresh()), 10_000);
+    return () => clearInterval(t);
+  }, [watchUntil, refresh]);
+
   let total = 0n;
   try {
     total = toBase(form.amount) * BigInt(Number(form.count) || 0);
@@ -148,19 +159,6 @@ function Funding({ eventPk, ev, onDone }: { eventPk: PublicKey; ev: EventAccount
           Sign out
         </button>
       </p>
-      <div className="row" style={{ alignItems: "center" }}>
-        {/* Pollar's own ramp: local money (bank transfer, PIX) in, USDC on Solana out, through its providers. */}
-        <button type="button" className="secondary small" onClick={() => p.openRampModal()}>
-          Top up with local money
-        </button>
-        <span className="muted">
-          Bank transfer or PIX through Pollar&apos;s providers. On devnet you can also use test USDC from{" "}
-          <a href="https://faucet.circle.com" target="_blank" rel="noreferrer">
-            faucet.circle.com
-          </a>
-          .
-        </span>
-      </div>
       <form onSubmit={fund} className="grid2">
         <label>
           Title
@@ -178,11 +176,23 @@ function Funding({ eventPk, ev, onDone }: { eventPk: PublicKey; ev: EventAccount
           Valid for (days)
           <input value={form.days} inputMode="numeric" onChange={(e) => setForm({ ...form, days: e.target.value })} />
         </label>
-        <div>
+        <div className="row" style={{ gridColumn: "1 / -1", alignItems: "center" }}>
           <button type="submit" disabled={status?.kind === "busy" || total <= 0n}>
             Pay {usdc(total)} USDC with Pollar
           </button>
+          {/* Pollar's own ramp: local money (bank transfer, PIX) in, USDC on Solana out, through its providers. */}
+          <button type="button" className="secondary" onClick={topUp}>
+            Top up with local money
+          </button>
         </div>
+        <p className="muted" style={{ gridColumn: "1 / -1", margin: 0 }}>
+          Top up by bank transfer or PIX through Pollar&apos;s partners (in test mode: a sandbox bank). Test USDC also
+          comes from{" "}
+          <a href="https://faucet.circle.com" target="_blank" rel="noreferrer">
+            faucet.circle.com
+          </a>
+          .
+        </p>
       </form>
       {paid && (
         <p>
