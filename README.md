@@ -631,7 +631,6 @@ URL (private-tickets.vercel.app) keep that name.
 <details open>
 <summary><h2>How it was built</h2></summary>
 
-<!-- Edit this in your own words before submitting. -->
 Designed by me (the design document records each decision: the root rule, the ticket model, the door, the
 relayer's abuse limits, perks). Most of the code was written with an AI coding assistant (Claude Code) under
 my direction; I tested the flows on my own phone and laptop.
