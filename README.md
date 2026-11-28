@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://private-tickets.vercel.app"><b>Live app (devnet)</b></a> ·
-  <a href="#demo-video"><b>Demo video (2 min)</b></a> ·
+  <a href="https://youtu.be/Us0zqrdj4yg"><b>Demo video (2 min)</b></a> ·
   <a href="https://private-tickets.vercel.app/sponsor/CWgXdTAXiVGCcYy6DdC8PW3M1t543KTXHBHr3MQF9r4M">Demo event</a> ·
   <a href="https://explorer.solana.com/address/8NTpuydV31kcWpyJLej6GbGbSbvfekEyUtjb7ievEtw5?cluster=devnet">Program on Explorer</a>
 </p>
@@ -92,8 +92,8 @@ It can refuse to send, but it can't forge or change a proof: the program checks 
 <summary><h2>Demo video</h2></summary>
 
 <p align="center">
-  <a href="#demo-video"><img src="docs/video-thumb.jpg" width="720" alt="Watch the 2-minute demo"></a>
-  <br><sub>2 minutes, recorded on the live devnet app. <i>(YouTube link added at submission.)</i></sub>
+  <a href="https://youtu.be/Us0zqrdj4yg"><img src="docs/video-thumb.jpg" width="720" alt="Watch the 2-minute demo on YouTube"></a>
+  <br><sub>2 minutes, recorded on the live devnet app. <a href="https://youtu.be/Us0zqrdj4yg">Watch on YouTube</a>.</sub>
 </p>
 
 </details>
