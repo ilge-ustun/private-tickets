@@ -1,6 +1,6 @@
 //! Private Tickets: members of a community group get one anonymous ticket per event,
 //! proven with Semaphore V4 zero-knowledge proofs and verified on-chain.
-//! Design: https://claude.ai/artifact/1J8Nqbp3RHUD7fDchhRbDB
+//! How it works: README.md ("How the data moves" and "Under the hood").
 
 pub mod constants;
 pub mod door;

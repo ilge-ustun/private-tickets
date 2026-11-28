@@ -29,7 +29,6 @@ pub const DOMAIN_SCOPE: &[u8] = b"ptix:scope:v1";
 pub const DOMAIN_RSVP: &[u8] = b"ptix:rsvp:v1";
 pub const DOMAIN_CHECKIN: &[u8] = b"ptix:checkin:v2";
 pub const DOMAIN_PERK: &[u8] = b"ptix:perk:v1";
-pub const DOMAIN_PERK_SCOPE: &[u8] = b"ptix:perk-scope:v1";
 
 pub fn keccak(parts: &[&[u8]]) -> [u8; 32] {
     solana_keccak_hasher::hashv(parts).to_bytes()
@@ -64,11 +63,6 @@ pub fn msg_checkin_raw(guest_time: i64) -> [u8; 32] {
 /// Perk message: keccak("ptix:perk:v1" ‖ perk ‖ recipient). Binds the recipient wallet.
 pub fn msg_perk_raw(perk: &Pubkey, recipient: &Pubkey) -> [u8; 32] {
     keccak(&[DOMAIN_PERK, perk.as_ref(), recipient.as_ref()])
-}
-
-/// Member-perk scope: keccak("ptix:perk-scope:v1" ‖ perk).
-pub fn perk_scope_raw(perk: &Pubkey) -> [u8; 32] {
-    keccak(&[DOMAIN_PERK_SCOPE, perk.as_ref()])
 }
 
 /// The circuit's public inputs, rebuilt by the program from the raw message and scope.
