@@ -17,6 +17,18 @@ pub use state::*;
 
 declare_id!("8NTpuydV31kcWpyJLej6GbGbSbvfekEyUtjb7ievEtw5");
 
+// Where to report a vulnerability: read by Solana Explorer and security tools from the binary.
+#[cfg(not(feature = "no-entrypoint"))]
+solana_security_txt::security_txt! {
+    name: "Admit One (private_tickets)",
+    project_url: "https://github.com/ilge-ustun/private-tickets",
+    contacts: "link:https://github.com/ilge-ustun/private-tickets/security/advisories/new",
+    policy: "https://github.com/ilge-ustun/private-tickets/blob/main/SECURITY.md",
+    preferred_languages: "en",
+    source_code: "https://github.com/ilge-ustun/private-tickets",
+    auditors: "None (hackathon project, devnet only)"
+}
+
 #[program]
 pub mod private_tickets {
     use super::*;

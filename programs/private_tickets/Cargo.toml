@@ -26,6 +26,8 @@ anchor-lang = { version = "=1.2.2", features = ["init-if-needed"] }
 # zero_copy accounts (Group); min_const_generics for the 1024-entry commitment array
 bytemuck = { version = "=1.25.2", features = ["derive", "min_const_generics"] }
 groth16-solana = "=0.3.1"
+# Security contact embedded in the program binary (shown by Solana Explorer).
+solana-security-txt = "=1.1.3"
 # Reading the Ed25519 instruction at check-in (same versions anchor-lang 1.2.2 already uses).
 solana-instructions-sysvar = "=3.0.1"
 solana-sdk-ids = "=3.1.0"

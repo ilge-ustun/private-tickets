@@ -403,6 +403,8 @@ fresh wallet pays 0.01 USDC and never needs SOL.
 ## Honest limits
 
 - **Devnet only.** The program is upgradeable by the deployer key; the sponsor view says so.
+- **Not a verified build.** The program carries a security.txt (how to report a problem: [SECURITY.md](SECURITY.md)),
+  but nobody has checked that the deployed binary matches this repo; that needs a reproducible Docker build.
 - **Anonymity = the group.** In a small group, or right after one person joins, timing can narrow down who
   did what. Tickets are only as honest as the issuer: one commitment per real person is the issuer's job
   (fake members would show up as extra commitments, which anyone can count).
