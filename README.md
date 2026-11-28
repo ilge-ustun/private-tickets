@@ -53,7 +53,9 @@ Overall on Solana**, **Best Solana app powered by Pollar**, **Best Solana app us
 
 </details>
 
-## The problem
+<a name="the-problem"></a>
+<details open>
+<summary><h2>The problem</h2></summary>
 
 <img src="docs/problem.jpg" alt="An event app's guest list for a support group meetup: every name visible to the host, sponsors and other guests." width="100%">
 
@@ -67,7 +69,11 @@ LGBTQ+ meetup, a political or religious circle, or a student society in a countr
 
 Today you pick two: privacy, or tickets and numbers you can trust. **Admit One gives you all three.**
 
-## The idea: a zero-knowledge proof
+</details>
+
+<a name="the-idea-a-zero-knowledge-proof"></a>
+<details open>
+<summary><h2>The idea: a zero-knowledge proof</h2></summary>
 
 <img src="docs/zk.jpg" alt="The group's 36 members, the phone proving 'I'm a member' and 'this is my only ticket' without saying which member, and Solana verifying the proof." width="100%">
 
@@ -79,16 +85,26 @@ and nobody has to trust us: anyone can recount the tickets from the chain.
 **No attendee ever needs a wallet, SOL or a crypto app.** A relayer submits every proof and pays every fee.
 It can refuse to send, but it can't forge or change a proof: the program checks it.
 
-## Demo video
+</details>
+
+<a name="demo-video"></a>
+<details open>
+<summary><h2>Demo video</h2></summary>
 
 <p align="center">
   <a href="#demo-video"><img src="docs/video-thumb.jpg" width="720" alt="Watch the 2-minute demo"></a>
   <br><sub>2 minutes, recorded on the live devnet app. <i>(YouTube link added at submission.)</i></sub>
 </p>
 
-## Who does what
+</details>
 
-Each role has a color, in the app's screenshots and in the video:
+<a name="who-does-what"></a>
+<details open>
+<summary><h2>Who does what</h2></summary>
+
+<img src="docs/overview.jpg" alt="How Admit One works: the issuer admits members; the member RSVPs with a zero-knowledge proof and shows a ticket QR; the door checks it in once; Solana counts tickets without names; the sponsor sees the numbers and funds a USDC perk that members claim anonymously." width="100%">
+
+Each role has a color, in the picture above, in the app's screenshots and in the video:
 
 | | Role | What they do | What stays private |
 |---|---|---|---|
@@ -170,7 +186,11 @@ Two events can't be linked: each event gets a different ticket number (nullifier
 4. **Funds a USDC perk** for everyone who came. The relayer writes it on-chain; only people who checked in
    can claim it, once each, anonymously.
 
-## How the data moves
+</details>
+
+<a name="how-the-data-moves"></a>
+<details open>
+<summary><h2>How the data moves</h2></summary>
 
 ### The big picture
 
@@ -297,7 +317,11 @@ sequenceDiagram
   X-->>A: the slides
 ```
 
-## Who sees what
+</details>
+
+<a name="who-sees-what"></a>
+<details open>
+<summary><h2>Who sees what</h2></summary>
 
 | Party | Sees | Never learns |
 |---|---|---|
@@ -306,7 +330,11 @@ sequenceDiagram
 | **Door** | a ticket code: a proof and the ticket's nullifier | which member of the group it is |
 | **Sponsor and anyone reading Solana** | counts, nullifiers, claims, the wallets perks went to | which member is behind a ticket, or that two tickets for two events are the same person |
 
-## Under the hood
+</details>
+
+<a name="under-the-hood"></a>
+<details open>
+<summary><h2>Under the hood</h2></summary>
 
 ### The zero-knowledge proof, exactly
 
@@ -397,7 +425,11 @@ erDiagram
 | A perk record that doesn't match what the sponsor paid for | `InvalidPerkId`, `VaultUnderfunded` |
 | Renaming someone else's group | `Unauthorized` (only the group's issuer) |
 
-## Sponsor technology
+</details>
+
+<a name="sponsor-technology"></a>
+<details open>
+<summary><h2>Sponsor technology</h2></summary>
 
 ### Pollar: sponsors fund perks without a crypto wallet (built during the hackathon)
 
@@ -455,7 +487,11 @@ The seller side ([`web/lib/x402.ts`](web/lib/x402.ts), [`/api/paid/slides`](web/
 is a small Next.js adapter adapted from `@x402/next` (Apache-2.0), without its paywall UI. The attendee's
 fresh wallet pays 0.01 USDC and never needs SOL.
 
-## Try it
+</details>
+
+<a name="try-it"></a>
+<details open>
+<summary><h2>Try it</h2></summary>
 
 **Just look (1 minute, nothing to set up).** Open the
 [sponsor view of the demo event](https://private-tickets.vercel.app/sponsor/CWgXdTAXiVGCcYy6DdC8PW3M1t543KTXHBHr3MQF9r4M) (real RSVPs and check-ins,
@@ -477,7 +513,11 @@ claims.
    pay devnet USDC from [faucet.circle.com](https://faucet.circle.com) (Solana Devnet).
 6. **Phone:** *Claim anonymously*, then *Buy the event slides* for 0.01 USDC with x402.
 
-## Why Solana
+</details>
+
+<a name="why-solana"></a>
+<details open>
+<summary><h2>Why Solana</h2></summary>
 
 - **Verifying a zero-knowledge proof on-chain takes about 100k compute units** (the alt_bn128 syscalls),
   so a whole check-in fits in one ordinary transaction and confirms in seconds, fast enough for a queue at a door.
@@ -487,7 +527,11 @@ claims.
   same transaction.
 - **USDC, Pollar and x402** turn attendance into money moving to people, without asking anyone who they are.
 
-## Honest limits
+</details>
+
+<a name="honest-limits"></a>
+<details open>
+<summary><h2>Honest limits</h2></summary>
 
 - **Devnet only.** The program is upgradeable by the deployer key; the sponsor view says so.
 - **Not a verified build.** The program carries a security.txt (how to report a problem: [SECURITY.md](SECURITY.md)),
@@ -510,11 +554,16 @@ claims.
   ask the sponsor to pass the provider's identity check.
 - **Limits:** 1,024 members per group (tree depth 10); relayer caps per event and per day.
 
-## Built before and during the hackathon
+</details>
+
+<a name="built-before-and-during-the-hackathon"></a>
+<details open>
+<summary><h2>Built before and during the hackathon</h2></summary>
 
 Pre-building was allowed for Solana projects, with at least one feature added during the event.
 
-- **Before kickoff (24–26 Nov):** the program (groups, events, RSVP, check-in, perks), the ZK pipeline,
+- **Before kickoff (24–26 Nov), in the last days of the Solana Rust Bootcamp** that led up to the
+  hackathon: the program (groups, events, RSVP, check-in, perks), the ZK pipeline,
   the Supabase relayer, the web app and its design, the door that scans guests, the sponsor view, x402
   perks, and groundwork for Pollar (`create_perk` with settings-derived IDs, the relay's `perk_create`).
 - **During the hackathon (27–29 Nov):** **Pollar sponsor funding**: Google sign-in, an embedded Solana
@@ -527,7 +576,11 @@ Pre-building was allowed for Solana projects, with at least one feature added du
 
 The git history shows the timeline.
 
-## Numbers
+</details>
+
+<a name="numbers"></a>
+<details open>
+<summary><h2>Numbers</h2></summary>
 
 | | |
 |---|---|
@@ -537,7 +590,11 @@ The git history shows the timeline.
 | Proof in the browser | ~0.5 s on a laptop; 0.99 s (RSVP) and 1.13 s (check-in) on an iPhone SE 2nd gen |
 | Tests | 41 program tests on LiteSVM + 12 unit tests (Rust), 27 protocol tests (TypeScript), browser end-to-end runs |
 
-## Run it yourself
+</details>
+
+<a name="run-it-yourself"></a>
+<details open>
+<summary><h2>Run it yourself</h2></summary>
 
 <details>
 <summary>Toolchain, commands and the repository map</summary>
@@ -568,12 +625,23 @@ URL (private-tickets.vercel.app) keep that name.
 
 </details>
 
-## How it was built
+</details>
+
+<a name="how-it-was-built"></a>
+<details open>
+<summary><h2>How it was built</h2></summary>
+
 <!-- Edit this in your own words before submitting. -->
 Designed by me (the design document records each decision: the root rule, the ticket model, the door, the
 relayer's abuse limits, perks). Most of the code was written with an AI coding assistant (Claude Code) under
 my direction; I tested the flows on my own phone and laptop.
 
-## License
+</details>
+
+<a name="license"></a>
+<details open>
+<summary><h2>License</h2></summary>
 
 [MIT](LICENSE)
+
+</details>
