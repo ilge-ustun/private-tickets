@@ -82,17 +82,34 @@ export default function IssuerPage() {
         {groups.length === 0 ? (
           <p className="muted">No groups yet.</p>
         ) : (
-          <div className="row">
-            {groups.map((g) => (
-              <button key={g} type="button" className={g === selected ? "small" : "secondary small"} onClick={() => setSelected(g)}>
-                {short(g, 5)}
-              </button>
-            ))}
-          </div>
+          <>
+            <div className="row">
+              {groups.map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  aria-pressed={g === selected}
+                  className={g === selected ? "small" : "secondary small"}
+                  onClick={() => {
+                    setSelected(g);
+                    requestAnimationFrame(() => document.getElementById("group-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+                  }}
+                >
+                  {g === selected ? "✓ " : ""}
+                  {short(g, 5)}
+                </button>
+              ))}
+            </div>
+            <p className="hint">The selected group is below: its invites, join requests and members.</p>
+          </>
         )}
       </Card>
 
-      {kp && selected && <GroupPanel key={selected} issuer={kp} group={new PublicKey(selected)} />}
+      {kp && selected && (
+        <div id="group-panel">
+          <GroupPanel key={selected} issuer={kp} group={new PublicKey(selected)} />
+        </div>
+      )}
     </>
   );
 }
