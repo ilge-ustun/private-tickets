@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { PublicKey } from "@solana/web3.js";
 import { Identity } from "@semaphore-protocol/identity";
 import { bigIntToBytes32, decodeInvite, toHex, type Invite } from "@ptix/protocol";
-import { CopyButton, errMsg, short, Status, Step, type StatusT } from "@/components/ui";
+import { CopyButton, errMsg, GroupName, short, Status, Step, type StatusT } from "@/components/ui";
 import { fetchGroup } from "@/lib/chain";
 import { addToList, forgetIdentity, loadIdentity, readList, saveIdentity } from "@/lib/local";
 import { callFunction, joinRequests } from "@/lib/supabase";
@@ -173,7 +173,7 @@ export default function JoinPage() {
         {invite ? (
           <>
             <p>
-              You&apos;re invited to group <code>{short(invite.group.toBase58(), 6)}</code>.
+              You&apos;re invited to <GroupName group={invite.group} />.
             </p>
             <button type="button" onClick={redeem} disabled={!identity || status?.kind === "busy"}>
               Request to join
@@ -198,7 +198,7 @@ export default function JoinPage() {
                 {memberships.map((m) => (
                   <tr key={m.group}>
                     <td>
-                      <code>{short(m.group, 6)}</code>
+                      <GroupName group={m.group} />
                     </td>
                     <td>
                       {m.state === "member" ? (

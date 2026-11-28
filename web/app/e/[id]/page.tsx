@@ -5,7 +5,7 @@ import Link from "next/link";
 import { PublicKey } from "@solana/web3.js";
 import type { Identity } from "@semaphore-protocol/identity";
 import { bigIntToBytes32, KIND_CHECKIN, markerPda, msgRsvpRaw, scopeRaw, toHex, type EventAccount, type GroupAccount } from "@ptix/protocol";
-import { Card, errMsg, short, Status, type StatusT } from "@/components/ui";
+import { Card, errMsg, GroupName, short, Status, type StatusT } from "@/components/ui";
 import { AttendeePerks } from "@/components/perks";
 import { Ticket } from "@/components/ticket";
 import { explorerAddress, explorerTx } from "@/lib/config";
@@ -202,7 +202,7 @@ export default function EventPage() {
 
       <p className="muted">
         Event <a href={explorerAddress(eventPk.toBase58())} target="_blank" rel="noreferrer">{short(eventPk.toBase58(), 6)}</a> · group{" "}
-        <a href={explorerAddress(ev.group.toBase58())} target="_blank" rel="noreferrer">{short(ev.group.toBase58(), 6)}</a> ·{" "}
+        <GroupName group={ev.group} /> ·{" "}
         <Link href={`/sponsor/${eventPk.toBase58()}`}>Sponsor view</Link>
       </p>
     </>

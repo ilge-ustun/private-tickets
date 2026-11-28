@@ -636,6 +636,72 @@
           "type": "pubkey"
         }
       ]
+    },
+    {
+      "name": "set_group_name",
+      "docs": [
+        "Issuer: set or change the group's public name (shown to members, hosts and sponsors)."
+      ],
+      "discriminator": [
+        163,
+        159,
+        232,
+        212,
+        30,
+        135,
+        202,
+        175
+      ],
+      "accounts": [
+        {
+          "name": "issuer",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "group"
+          ]
+        },
+        {
+          "name": "group"
+        },
+        {
+          "name": "group_info",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  103,
+                  114,
+                  111,
+                  117,
+                  112,
+                  95,
+                  105,
+                  110,
+                  102,
+                  111
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "group"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "name",
+          "type": "string"
+        }
+      ]
     }
   ],
   "accounts": [
@@ -663,6 +729,19 @@
         89,
         186,
         254
+      ]
+    },
+    {
+      "name": "GroupInfo",
+      "discriminator": [
+        255,
+        247,
+        161,
+        251,
+        238,
+        54,
+        181,
+        136
       ]
     },
     {
@@ -835,6 +914,11 @@
       "code": 6025,
       "name": "InvalidPerkId",
       "msg": "The perk ID doesn't match its settings"
+    },
+    {
+      "code": 6026,
+      "name": "InvalidGroupName",
+      "msg": "A group name can't be empty, start or end with a space, or contain control characters"
     }
   ],
   "types": [
@@ -982,6 +1066,31 @@
                 1024
               ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "GroupInfo",
+      "docs": [
+        "A group's public name, shown to members, hosts and sponsors. PDA: [\"group_info\", group].",
+        "Only the group's issuer can set or change it. Kept apart from the zero-copy Group so",
+        "existing groups keep their layout."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "group",
+            "type": "pubkey"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
           }
         ]
       }
@@ -1170,6 +1279,14 @@
       "name": "EVENT_SEED",
       "type": "bytes",
       "value": "[101, 118, 101, 110, 116]"
+    },
+    {
+      "name": "GROUP_INFO_SEED",
+      "docs": [
+        "A group's public name lives in its own small account: PDA [\"group_info\", group]."
+      ],
+      "type": "bytes",
+      "value": "[103, 114, 111, 117, 112, 95, 105, 110, 102, 111]"
     },
     {
       "name": "KIND_CHECKIN",

@@ -26,6 +26,11 @@ pub mod private_tickets {
         instructions::group::handle_create_group(ctx)
     }
 
+    /// Issuer: set or change the group's public name (shown to members, hosts and sponsors).
+    pub fn set_group_name(ctx: Context<SetGroupName>, name: String) -> Result<()> {
+        instructions::group::handle_set_group_name(ctx, name)
+    }
+
     /// Issuer: add member commitments and post the new group root.
     pub fn add_members(
         ctx: Context<UpdateMembers>,

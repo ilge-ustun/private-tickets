@@ -50,6 +50,11 @@ export function perkPda(perkId: Uint8Array, programId: PublicKey = PROGRAM_ID): 
   return PublicKey.findProgramAddressSync([utf8ToBytes("perk"), perkId], programId)[0];
 }
 
+/** A group's name account: ["group_info", group]. Only the group's issuer can write it. */
+export function groupInfoPda(group: PublicKey, programId: PublicKey = PROGRAM_ID): PublicKey {
+  return PublicKey.findProgramAddressSync([utf8ToBytes("group_info"), group.toBytes()], programId)[0];
+}
+
 /** Perk claim PDA: ["perk_claim", perk, nullifier (32 bytes)]. Existing means claimed. */
 export function perkClaimPda(perk: PublicKey, nullifier: Uint8Array, programId: PublicKey = PROGRAM_ID): PublicKey {
   if (nullifier.length !== 32) throw new Error("nullifier must be 32 bytes");
@@ -210,10 +215,12 @@ export const DISC = {
     checkIn: [209, 253, 4, 217, 250, 241, 207, 50],
     createPerk: [48, 204, 67, 28, 230, 199, 6, 245],
     claimPerk: [177, 211, 55, 37, 254, 158, 206, 245],
+    setGroupName: [163, 159, 232, 212, 30, 135, 202, 175],
   },
   account: {
     Event: [125, 192, 125, 158, 9, 115, 152, 233],
     Group: [209, 249, 208, 63, 182, 89, 186, 254],
+    GroupInfo: [255, 247, 161, 251, 238, 54, 181, 136],
     Marker: [190, 81, 208, 182, 158, 86, 51, 154],
     Perk: [2, 34, 178, 63, 67, 155, 249, 194],
     PerkClaim: [40, 107, 239, 217, 42, 130, 15, 121],
@@ -407,6 +414,56 @@ export function addMembersInstruction(a: {
     ],
     data: ixData(DISC.ix.addMembers, u32le(a.commitments.length), ...a.commitments, a.newRoot),
   });
+}
+
+/** Longest group name in bytes (UTF-8), as the program enforces. */
+export const MAX_GROUP_NAME_LEN = 48;
+
+/** Why the program would refuse this group name, or null if it's fine (same rules as on-chain). */
+export function groupNameProblem(name: string): string | null {
+  if (utf8ToBytes(name).length > MAX_GROUP_NAME_LEN) return `at most ${MAX_GROUP_NAME_LEN} bytes`;
+  // eslint-disable-next-line no-control-regex
+  if (!name.trim() || name.trim() !== name || /[\u0000-\u001f\u007f-\u009f]/.test(name)) {
+    return "not empty, no spaces at the start or end, one line";
+  }
+  return null;
+}
+
+/** `set_group_name`: the issuer sets or changes the group's public name (creates its account the first time). */
+export function setGroupNameInstruction(a: {
+  issuer: PublicKey;
+  group: PublicKey;
+  name: string;
+  programId?: PublicKey;
+}): TransactionInstruction {
+  const problem = groupNameProblem(a.name);
+  if (problem) throw new Error(`Group name: ${problem}`);
+  const programId = a.programId ?? PROGRAM_ID;
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: a.issuer, isSigner: true, isWritable: true },
+      { pubkey: a.group, isSigner: false, isWritable: false },
+      { pubkey: groupInfoPda(a.group, programId), isSigner: false, isWritable: true },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    ],
+    data: ixData(DISC.ix.setGroupName, borshString(a.name)),
+  });
+}
+
+export interface GroupInfoAccount {
+  group: PublicKey;
+  name: string;
+}
+
+/** Decode the (borsh) GroupInfo account: group, name, bump. */
+export function parseGroupInfo(data: Uint8Array): GroupInfoAccount {
+  if (!hasDisc(data, DISC.account.GroupInfo)) throw new Error("not a GroupInfo account");
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const group = new PublicKey(data.slice(8, 40));
+  const n = dv.getUint32(40, true);
+  if (n > MAX_GROUP_NAME_LEN || 44 + n > data.length) throw new Error("bad GroupInfo name");
+  return { group, name: new TextDecoder().decode(data.slice(44, 44 + n)) };
 }
 
 /** `remove_member`: zero the leaf at `index` and post the new root. */

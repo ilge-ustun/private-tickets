@@ -1,6 +1,10 @@
 use anchor_lang::prelude::*;
 
-use crate::{constants::*, error::ErrorCode, state::Group};
+use crate::{
+    constants::*,
+    error::ErrorCode,
+    state::{Group, GroupInfo},
+};
 
 /// The client creates the group account at full size in the same transaction
 /// (SystemProgram.createAccount, owner = this program); `zero` checks it's still blank.
@@ -14,6 +18,38 @@ pub struct CreateGroup<'info> {
 pub fn handle_create_group(ctx: Context<CreateGroup>) -> Result<()> {
     let mut group = ctx.accounts.group.load_init()?;
     group.issuer = ctx.accounts.issuer.key();
+    Ok(())
+}
+
+/// The issuer sets or changes the group's name. The first call creates the name account
+/// (the issuer pays its rent); later calls overwrite the name.
+#[derive(Accounts)]
+pub struct SetGroupName<'info> {
+    #[account(mut)]
+    pub issuer: Signer<'info>,
+    #[account(has_one = issuer @ ErrorCode::Unauthorized)]
+    pub group: AccountLoader<'info, Group>,
+    #[account(
+        init_if_needed,
+        payer = issuer,
+        space = 8 + GroupInfo::INIT_SPACE,
+        seeds = [GROUP_INFO_SEED, group.key().as_ref()],
+        bump,
+    )]
+    pub group_info: Account<'info, GroupInfo>,
+    pub system_program: Program<'info, System>,
+}
+
+pub fn handle_set_group_name(ctx: Context<SetGroupName>, name: String) -> Result<()> {
+    require!(name.len() <= MAX_GROUP_NAME_LEN, ErrorCode::TextTooLong);
+    require!(
+        !name.trim().is_empty() && name.trim().len() == name.len() && !name.chars().any(char::is_control),
+        ErrorCode::InvalidGroupName
+    );
+    let info = &mut ctx.accounts.group_info;
+    info.group = ctx.accounts.group.key();
+    info.name = name;
+    info.bump = ctx.bumps.group_info;
     Ok(())
 }
 

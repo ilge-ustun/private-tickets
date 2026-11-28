@@ -70,7 +70,7 @@ fee. It can refuse to send, but it can't forge or change a proof: the program ch
 
 ```mermaid
 flowchart TB
-  A["<b>1 · Issuer</b><br/>creates a group and sends a one-time invite link"]
+  A["<b>1 · Issuer</b><br/>creates a named group and sends a one-time invite link"]
   B["<b>2 · Member</b>, on a phone with no wallet<br/>opens it, creates an identity, asks to join"]
   C["<b>3 · Issuer</b><br/>admits them: a new group root on Solana"]
   D["<b>4 · Host</b><br/>creates an event and opens the door screen"]
@@ -266,6 +266,7 @@ sequenceDiagram
 
 ```mermaid
 erDiagram
+  GROUP ||--|| GROUP_INFO : "has a name"
   GROUP ||--o{ EVENT : "has events"
   EVENT ||--o{ MARKER : "one per ticket per action"
   EVENT ||--o{ PERK : "has perks"
@@ -276,6 +277,10 @@ erDiagram
     bytes32 current_root
     entry roots "last 16, with replaced-at time"
     bytes32 commitments "up to 1024 members"
+  }
+  GROUP_INFO {
+    seeds pda "group_info, group"
+    string name "set by the issuer, 48 bytes max"
   }
   EVENT {
     seeds pda "event, event_id"
@@ -325,6 +330,7 @@ erDiagram
 | A forged or replayed door scan | the door key, the ticket and the time are all in the signed message |
 | A perk claim by someone who didn't check in, twice, or redirected | check-in marker, claim PDA, recipient in the proof |
 | A perk record that doesn't match what the sponsor paid for | `InvalidPerkId`, `VaultUnderfunded` |
+| Renaming someone else's group | `Unauthorized` (only the group's issuer) |
 
 ## Who sees what
 
@@ -422,7 +428,10 @@ Pre-building was allowed for Solana projects, with at least one feature added du
   perks, and groundwork for Pollar (`create_perk` with settings-derived IDs, the relay's `perk_create`).
 - **During the hackathon (27–29 Nov):** **Pollar sponsor funding**: Google sign-in, an embedded Solana
   wallet, a sponsored USDC payment straight into the perk's vault, and the relayer writing the perk
-  record; deployed to devnet together with the groundwork above. Plus this README and the demo video.
+  record; deployed to devnet together with the groundwork above.
+- **Also during the hackathon:** **group names** on-chain (`set_group_name` and a `GroupInfo` account
+  that only the issuer can write), shown on invites, events and the sponsor view; the **Admit One** name
+  and design; this README and the demo video.
 
 The git history shows the timeline.
 
@@ -434,7 +443,7 @@ The git history shows the timeline.
 | Check-in (Ed25519 + proof) | ~104k CU, 937-byte transaction (limit 1,232) |
 | Perk claim (proof + SPL transfer) | ~107k CU |
 | Proof in the browser | ~0.5 s on a laptop; 0.99 s (RSVP) and 1.13 s (check-in) on an iPhone SE 2nd gen |
-| Tests | 38 program tests on LiteSVM + 12 unit tests (Rust), 23 protocol tests (TypeScript), browser end-to-end runs |
+| Tests | 41 program tests on LiteSVM + 12 unit tests (Rust), 27 protocol tests (TypeScript), browser end-to-end runs |
 
 ## Run it yourself
 

@@ -64,6 +64,18 @@ impl Group {
     }
 }
 
+/// A group's public name, shown to members, hosts and sponsors. PDA: ["group_info", group].
+/// Only the group's issuer can set or change it. Kept apart from the zero-copy Group so
+/// existing groups keep their layout.
+#[account]
+#[derive(InitSpace)]
+pub struct GroupInfo {
+    pub group: Pubkey,
+    #[max_len(48)]
+    pub name: String,
+    pub bump: u8,
+}
+
 /// An event. PDA: ["event", event_id]. Its address is part of the proof scope.
 #[account]
 #[derive(InitSpace)]

@@ -23,6 +23,8 @@ import {
   type MarkerAccount,
   type PerkAccount,
   type PerkClaimAccount,
+  groupInfoPda,
+  parseGroupInfo,
 } from "@ptix/protocol";
 import { Buffer } from "buffer";
 import { RPC_URL } from "./config";
@@ -81,6 +83,31 @@ export async function fetchEvent(pk: PublicKey): Promise<EventAccount> {
   const acc = await connection().getAccountInfo(pk);
   if (!acc || !acc.owner.equals(PROGRAM_ID)) throw new Error("no event at this address");
   return parseEvent(acc.data);
+}
+
+/** Each group's public name (null if its issuer hasn't named it yet), from its GroupInfo account. */
+export async function groupNames(groups: PublicKey[]): Promise<Map<string, string | null>> {
+  const out = new Map<string, string | null>();
+  if (!groups.length) return out;
+  const infos = await connection().getMultipleAccountsInfo(groups.map((g) => groupInfoPda(g)));
+  groups.forEach((g, i) => {
+    let name: string | null = null;
+    const acc = infos[i];
+    if (acc && acc.owner.equals(PROGRAM_ID)) {
+      try {
+        const info = parseGroupInfo(acc.data);
+        if (info.group.equals(g)) name = info.name;
+      } catch {
+        /* not a GroupInfo account: no name */
+      }
+    }
+    out.set(g.toBase58(), name);
+  });
+  return out;
+}
+
+export async function groupName(group: PublicKey): Promise<string | null> {
+  return (await groupNames([group])).get(group.toBase58()) ?? null;
 }
 
 /** Groups whose issuer is `issuer` (issuer is at byte 8 of the account). */

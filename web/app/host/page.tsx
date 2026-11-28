@@ -3,12 +3,19 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { createEventInstruction, eventPda, setDoorKeyInstruction, type EventAccount } from "@ptix/protocol";
-import { Card, errMsg, KeyCard, short, Status, type StatusT } from "@/components/ui";
+import { Card, errMsg, GroupName, KeyCard, short, Status, type StatusT } from "@/components/ui";
 import { explorerTx } from "@/lib/config";
-import { eventsByHost, fetchGroup, sendTx } from "@/lib/chain";
+import { eventsByHost, fetchGroup, groupNames, sendTx } from "@/lib/chain";
 import { loadOrCreateKeypair, readList } from "@/lib/local";
 
 const MAX_TITLE_BYTES = 64;
+const validKey = (s: string) => {
+  try {
+    return new PublicKey(s.trim()).toBytes().length === 32 && s.trim().length >= 32;
+  } catch {
+    return false;
+  }
+};
 const toLocalInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 const fromLocalInput = (s: string) => Math.floor(new Date(s).getTime() / 1000);
 
@@ -16,6 +23,7 @@ export default function HostPage() {
   const [kp, setKp] = useState<Keypair | null>(null);
   const [events, setEvents] = useState<{ pubkey: PublicKey; event: EventAccount }[]>([]);
   const [knownGroups, setKnownGroups] = useState<string[]>([]);
+  const [knownNames, setKnownNames] = useState<Map<string, string | null>>(new Map());
   const [status, setStatus] = useState<StatusT>(null);
   const [doorForm, setDoorForm] = useState({ event: "", key: "" });
   const [doorStatus, setDoorStatus] = useState<StatusT>(null);
@@ -26,6 +34,9 @@ export default function HostPage() {
     setKp(loadOrCreateKeypair("host"));
     const groups = [...new Set([...readList("ptix:groups:issued"), ...readList("ptix:groups:joined")])];
     setKnownGroups(groups);
+    groupNames(groups.map((g) => new PublicKey(g)))
+      .then(setKnownNames)
+      .catch(() => {});
     const now = new Date();
     setForm((f) => ({
       ...f,
@@ -105,9 +116,14 @@ export default function HostPage() {
             <input value={form.group} onChange={set("group")} list="known-groups" placeholder="The group's address, from the issuer" required />
             <datalist id="known-groups">
               {knownGroups.map((g) => (
-                <option key={g} value={g} />
+                <option key={g} value={g} label={knownNames.get(g) ?? undefined} />
               ))}
             </datalist>
+            {validKey(form.group) && (
+              <span className="muted" style={{ fontWeight: 400 }}>
+                Group: <GroupName group={form.group.trim()} />
+              </span>
+            )}
           </label>
           <label style={{ gridColumn: "1 / -1" }}>
             Title

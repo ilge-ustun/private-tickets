@@ -57,4 +57,7 @@ pub enum ErrorCode {
     GuestCodeExpired,
     #[msg("The perk ID doesn't match its settings")]
     InvalidPerkId,
+    // Group names.
+    #[msg("A group name can't be empty, start or end with a space, or contain control characters")]
+    InvalidGroupName,
 }

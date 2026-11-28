@@ -28,6 +28,13 @@ pub const KIND_CHECKIN: u8 = 2;
 #[constant]
 pub const DOOR_CLOCK_SKEW_SECS: i64 = 60;
 
+/// A group's public name lives in its own small account: PDA ["group_info", group].
+#[constant]
+pub const GROUP_INFO_SEED: &[u8] = b"group_info";
+
+/// Longest group name, in bytes (UTF-8).
+pub const MAX_GROUP_NAME_LEN: usize = 48;
+
 #[constant]
 pub const PERK_SEED: &[u8] = b"perk";
 

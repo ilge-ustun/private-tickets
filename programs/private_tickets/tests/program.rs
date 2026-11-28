@@ -13,8 +13,8 @@ use {
         LiteSVM,
     },
     private_tickets::{
-        state::{Event, Marker},
-        BN254_R_BE, DOOR_CLOCK_SKEW_SECS, EVENT_SEED, KIND_CHECKIN, KIND_RSVP, NULLIFIER_SEED, ROOT_EXPIRY_SECS,
+        state::{Event, GroupInfo, Marker},
+        BN254_R_BE, DOOR_CLOCK_SKEW_SECS, EVENT_SEED, GROUP_INFO_SEED, KIND_CHECKIN, KIND_RSVP, NULLIFIER_SEED, ROOT_EXPIRY_SECS,
     },
     serde_json::Value,
     solana_keypair::Keypair,
@@ -288,6 +288,36 @@ impl Env {
         self.scan_in("alice", "alice_A_checkin", t0, "scan_alice_A_t0", t0)
     }
 
+    fn group_info_pda(&self) -> Pubkey {
+        Pubkey::find_program_address(&[GROUP_INFO_SEED, self.group.pubkey().as_ref()], &private_tickets::id()).0
+    }
+
+    fn ix_set_group_name(&self, signer: &Pubkey, name: &str) -> Instruction {
+        Instruction::new_with_bytes(
+            private_tickets::id(),
+            &private_tickets::instruction::SetGroupName { name: name.to_string() }.data(),
+            private_tickets::accounts::SetGroupName {
+                issuer: *signer,
+                group: self.group.pubkey(),
+                group_info: self.group_info_pda(),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    fn set_group_name(&mut self, who: &Keypair, name: &str) -> TxResult {
+        let ix = self.ix_set_group_name(&who.pubkey(), name);
+        self.send(&[ix], who, &[who])
+    }
+
+    fn group_name(&self) -> String {
+        let acc = self.svm.get_account(&self.group_info_pda()).unwrap();
+        let info = GroupInfo::try_deserialize(&mut acc.data.as_slice()).unwrap();
+        assert_eq!(info.group, self.group.pubkey());
+        info.name
+    }
+
     fn event(&self, ev: &str) -> Event {
         let acc = self.svm.get_account(&self.event_pda(ev)).unwrap();
         Event::try_deserialize(&mut acc.data.as_slice()).unwrap()
@@ -462,6 +492,40 @@ fn group_cannot_be_initialized_twice() {
     let ix = env.ix_create_group();
     let issuer = env.issuer.insecure_clone();
     assert!(env.send(&[ix], &issuer, &[&issuer]).is_err());
+}
+
+// ---------- group names ----------
+
+#[test]
+fn issuer_names_the_group_and_can_rename_it() {
+    let mut env = Env::new(10);
+    let issuer = env.issuer.insecure_clone();
+    env.set_group_name(&issuer, "Solana builders").expect("name the group");
+    assert_eq!(env.group_name(), "Solana builders");
+    env.set_group_name(&issuer, "Solana builders · Lisbon 🇵🇹").expect("rename the group");
+    assert_eq!(env.group_name(), "Solana builders · Lisbon 🇵🇹");
+}
+
+#[test]
+fn only_the_issuer_can_name_the_group() {
+    let mut env = Env::new(10);
+    let host = env.host.insecure_clone();
+    expect_err(env.set_group_name(&host, "Not my group"), "Unauthorized");
+    let issuer = env.issuer.insecure_clone();
+    env.set_group_name(&issuer, "Real name").expect("issuer names it");
+    expect_err(env.set_group_name(&host, "Hijacked"), "Unauthorized");
+    assert_eq!(env.group_name(), "Real name");
+}
+
+#[test]
+fn group_names_must_be_short_and_clean() {
+    let mut env = Env::new(10);
+    let issuer = env.issuer.insecure_clone();
+    for bad in ["", "   ", " leading space", "trailing space ", "two\nlines"] {
+        expect_err(env.set_group_name(&issuer, bad), "InvalidGroupName");
+    }
+    expect_err(env.set_group_name(&issuer, &"x".repeat(49)), "TextTooLong");
+    env.set_group_name(&issuer, &"x".repeat(48)).expect("48 bytes is the limit");
 }
 
 // ---------- check-in: the door scans the guest's ticket code ----------

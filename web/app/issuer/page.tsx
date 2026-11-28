@@ -10,14 +10,17 @@ import {
   encodeInvite,
   fromHex,
   GROUP_ACCOUNT_SIZE,
+  groupNameProblem,
   inviteMessage,
+  MAX_GROUP_NAME_LEN,
   removeMemberInstruction,
+  setGroupNameInstruction,
   toHex,
   type GroupAccount,
 } from "@ptix/protocol";
 import { Card, CopyButton, errMsg, KeyCard, short, Status, type StatusT } from "@/components/ui";
 import { explorerAddress, explorerTx } from "@/lib/config";
-import { connection, fetchGroup, groupsByIssuer, leavesOf, rootMatches, rootOf, sendTx } from "@/lib/chain";
+import { connection, fetchGroup, groupNames, groupsByIssuer, leavesOf, rootMatches, rootOf, sendTx } from "@/lib/chain";
 import { addToList, loadOrCreateKeypair, readList } from "@/lib/local";
 import { joinRequests, type JoinRequest } from "@/lib/supabase";
 
@@ -28,6 +31,8 @@ export default function IssuerPage() {
   const [kp, setKp] = useState<Keypair | null>(null);
   const [groups, setGroups] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  const [names, setNames] = useState<Map<string, string | null>>(new Map());
+  const [newName, setNewName] = useState<string | null>(null); // null: the "new group" form is closed
   const [status, setStatus] = useState<StatusT>(null);
 
   useEffect(() => setKp(loadOrCreateKeypair("issuer")), []);
@@ -38,24 +43,36 @@ export default function IssuerPage() {
     const all = [...new Set([...found, ...readList("ptix:groups:issued")])];
     setGroups(all);
     setSelected((s) => s ?? all[0] ?? null);
+    setNames(await groupNames(all.map((g) => new PublicKey(g))));
   }, [kp]);
 
   useEffect(() => {
     loadGroups().catch((e) => setStatus({ kind: "error", text: `Could not list groups: ${errMsg(e)}` }));
   }, [loadGroups]);
 
-  const createGroup = async () => {
-    if (!kp) return;
+  const createGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!kp || newName === null) return;
+    const name = newName.trim();
+    const problem = groupNameProblem(name);
+    if (problem) return setStatus({ kind: "error", text: `Group name: ${problem}.` });
     const groupKp = Keypair.generate();
     try {
       const lamports = await connection().getMinimumBalanceForRentExemption(GROUP_ACCOUNT_SIZE);
-      setStatus({ kind: "busy", text: `Creating the group account (${(lamports / 1e9).toFixed(4)} SOL of rent, kept in the account)…` });
-      const sig = await sendTx(createGroupInstructions({ issuer: kp.publicKey, group: groupKp.publicKey, lamports }), kp, [groupKp]);
+      setStatus({ kind: "busy", text: `Creating "${name}" (${(lamports / 1e9).toFixed(4)} SOL of rent, kept in the account)…` });
+      // One transaction: create the group account, initialize it, and give it its name.
+      const ixs = [
+        ...createGroupInstructions({ issuer: kp.publicKey, group: groupKp.publicKey, lamports }),
+        setGroupNameInstruction({ issuer: kp.publicKey, group: groupKp.publicKey, name }),
+      ];
+      const sig = await sendTx(ixs, kp, [groupKp]);
       const g = groupKp.publicKey.toBase58();
       addToList("ptix:groups:issued", g);
       setGroups((gs) => [...new Set([...gs, g])]);
+      setNames((m) => new Map(m).set(g, name));
       setSelected(g);
-      setStatus({ kind: "ok", text: "Group created.", href: explorerTx(sig) });
+      setNewName(null);
+      setStatus({ kind: "ok", text: `Group "${name}" created.`, href: explorerTx(sig) });
     } catch (e) {
       setStatus({ kind: "error", text: `Could not create the group: ${errMsg(e)}` });
     }
@@ -74,11 +91,29 @@ export default function IssuerPage() {
       <Card
         title="Your groups"
         aside={
-          <button type="button" className="small" onClick={createGroup} disabled={!kp || status?.kind === "busy"}>
-            New group
+          <button type="button" className="small" onClick={() => setNewName((n) => (n === null ? "" : null))} disabled={!kp || status?.kind === "busy"}>
+            {newName === null ? "New group" : "Cancel"}
           </button>
         }
       >
+        {newName !== null && (
+          <form onSubmit={createGroup} className="row" style={{ marginBottom: 14 }}>
+            <label style={{ flex: 1, minWidth: 220 }}>
+              Group name
+              <input
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                maxLength={MAX_GROUP_NAME_LEN}
+                placeholder="Solana builders Lisbon"
+                autoFocus
+                required
+              />
+            </label>
+            <button type="submit" disabled={status?.kind === "busy" || !newName.trim()}>
+              Create group
+            </button>
+          </form>
+        )}
         {groups.length === 0 ? (
           <p className="muted">No groups yet.</p>
         ) : (
@@ -96,7 +131,7 @@ export default function IssuerPage() {
                   }}
                 >
                   {g === selected ? "✓ " : ""}
-                  {short(g, 5)}
+                  {names.get(g) ?? short(g, 5)}
                 </button>
               ))}
             </div>
@@ -107,14 +142,31 @@ export default function IssuerPage() {
 
       {kp && selected && (
         <div id="group-panel">
-          <GroupPanel key={selected} issuer={kp} group={new PublicKey(selected)} />
+          <GroupPanel
+            key={selected}
+            issuer={kp}
+            group={new PublicKey(selected)}
+            name={names.get(selected) ?? null}
+            onRenamed={(n) => setNames((m) => new Map(m).set(selected, n))}
+          />
         </div>
       )}
     </>
   );
 }
 
-function GroupPanel({ issuer, group }: { issuer: Keypair; group: PublicKey }) {
+function GroupPanel({
+  issuer,
+  group,
+  name,
+  onRenamed,
+}: {
+  issuer: Keypair;
+  group: PublicKey;
+  name: string | null;
+  onRenamed: (name: string) => void;
+}) {
+  const [draft, setDraft] = useState(name ?? "");
   const [g, setG] = useState<GroupAccount | null>(null);
   const [pending, setPending] = useState<JoinRequest[]>([]);
   const [invite, setInvite] = useState<{ link: string; qr: string } | null>(null);
@@ -179,19 +231,45 @@ function GroupPanel({ issuer, group }: { issuer: Keypair; group: PublicKey }) {
     }
   };
 
+  const saveName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const n = draft.trim();
+    const problem = groupNameProblem(n);
+    if (problem) return setStatus({ kind: "error", text: `Group name: ${problem}.` });
+    try {
+      setStatus({ kind: "busy", text: `Saving the name "${n}" on Solana…` });
+      const sig = await sendTx([setGroupNameInstruction({ issuer: issuer.publicKey, group, name: n })], issuer);
+      onRenamed(n);
+      setDraft(n);
+      setStatus({ kind: "ok", text: "Name saved. Members see it on their invite; hosts and sponsors on the event.", href: explorerTx(sig) });
+    } catch (err) {
+      setStatus({ kind: "error", text: `Could not save the name: ${errMsg(err)}` });
+    }
+  };
+
   if (!g) return <Card title="Group">Loading…</Card>;
   const active = g.commitments.filter((c) => c.some((b) => b !== 0)).length;
 
   return (
     <>
       <Card
-        title={`Group ${short(group.toBase58(), 5)}`}
+        title={name ?? `Group ${short(group.toBase58(), 5)}`}
         aside={
           <button type="button" className="secondary small" onClick={() => load()}>
             Refresh
           </button>
         }
       >
+        {!name && <p className="hint">Give this group a name: members see it on their invite, hosts and sponsors on each event.</p>}
+        <form onSubmit={saveName} className="row">
+          <label style={{ flex: 1, minWidth: 220 }}>
+            Name
+            <input value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={MAX_GROUP_NAME_LEN} placeholder="Solana builders Lisbon" />
+          </label>
+          <button type="submit" className={name ? "secondary small" : "small"} disabled={status?.kind === "busy" || !draft.trim() || draft.trim() === name}>
+            {name ? "Rename" : "Save name"}
+          </button>
+        </form>
         <p>
           <a className="mono" href={explorerAddress(group.toBase58())} target="_blank" rel="noreferrer">
             {group.toBase58()}

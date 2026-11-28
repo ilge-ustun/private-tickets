@@ -18,7 +18,7 @@ import {
   type GroupAccount,
   type MarkerAccount,
 } from "@ptix/protocol";
-import { Card, errMsg, short } from "@/components/ui";
+import { Card, errMsg, GroupName, short } from "@/components/ui";
 import { SponsorPerks } from "@/components/perks";
 import { explorerAddress } from "@/lib/config";
 import { fetchEvent, fetchGroup, markersByEvent, programUpgradeInfo, rootMatches } from "@/lib/chain";
@@ -220,10 +220,7 @@ export default function SponsorPage() {
 
       <Card title="Who could RSVP">
         <p>
-          Members of group{" "}
-          <a href={explorerAddress(ev.group.toBase58())} target="_blank" rel="noreferrer" className="mono">
-            {short(ev.group.toBase58(), 6)}
-          </a>
+          Members of <GroupName group={ev.group} />
           : <strong>{active}</strong> member{active === 1 ? "" : "s"}
           {removed > 0 && <> ({removed} removed)</>}, admitted by issuer{" "}
           <a href={explorerAddress(group.issuer.toBase58())} target="_blank" rel="noreferrer" className="mono">

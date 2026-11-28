@@ -1,13 +1,39 @@
 "use client";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { LAMPORTS_PER_SOL, type Keypair } from "@solana/web3.js";
-import { connection } from "@/lib/chain";
+import { LAMPORTS_PER_SOL, PublicKey, type Keypair } from "@solana/web3.js";
+import { connection, groupName } from "@/lib/chain";
 import { explorerAddress } from "@/lib/config";
 
 export type StatusT = { kind: "busy" | "ok" | "error" | "info"; text: string; href?: string; hrefLabel?: string } | null;
 
 export const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export const short = (s: string, n = 4) => (s.length > 2 * n + 1 ? `${s.slice(0, n)}…${s.slice(-n)}` : s);
+
+/** A group's name from the chain, or its short address while loading or if it has none. */
+export function GroupName({ group, link = true }: { group: PublicKey | string; link?: boolean }) {
+  const addr = typeof group === "string" ? group : group.toBase58();
+  const [name, setName] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setName(null);
+    groupName(new PublicKey(addr))
+      .then((n) => live && setName(n))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [addr]);
+  const label = name ? <strong>{name}</strong> : <code>{short(addr, 6)}</code>;
+  return link ? (
+    <a href={explorerAddress(addr)} target="_blank" rel="noreferrer" title={addr} className="group-name">
+      {label}
+    </a>
+  ) : (
+    <span title={addr} className="group-name">
+      {label}
+    </span>
+  );
+}
 
 export function Status({ s }: { s: StatusT }) {
   if (!s) return null;
