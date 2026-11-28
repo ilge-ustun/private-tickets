@@ -44,7 +44,7 @@ Overall on Solana**, **Best Solana app powered by Pollar**, **Best Solana app us
   - [Member](#member) · [Issuer](#issuer) · [Host and door](#host-and-door) · [Sponsor](#sponsor)
 - [How the data moves](#how-the-data-moves)
   - [The big picture](#the-big-picture) · [Join and RSVP](#join-and-rsvp) · [At the door](#at-the-door) · [Sponsors fund a perk with Pollar](#sponsors-fund-a-perk-with-pollar) · [Claim and spend with x402](#claim-and-spend-with-x402)
-- [Who sees what](#who-sees-what)
+- [Privacy: what each party sees](#privacy)
 - [Under the hood](#under-the-hood)
   - [The zero-knowledge proof, exactly](#the-zero-knowledge-proof-exactly) · [On-chain accounts](#on-chain-accounts) · [What the program refuses](#what-the-program-refuses)
 - [Sponsor technology](#sponsor-technology): [Pollar](#pollar-sponsors-fund-perks-without-a-crypto-wallet-built-during-the-hackathon) · [Supabase](#supabase-relayer-and-join-list) · [x402](#x402-micropayments)
@@ -319,9 +319,9 @@ sequenceDiagram
 
 </details>
 
-<a name="who-sees-what"></a>
+<a name="privacy"></a>
 <details open>
-<summary><h2>Who sees what</h2></summary>
+<summary><h2>Privacy: what each party sees</h2></summary>
 
 | Party | Sees | Never learns |
 |---|---|---|
